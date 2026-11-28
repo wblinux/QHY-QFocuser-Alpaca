@@ -26,6 +26,7 @@ func main() {
 		flagPort            = flag.Int("port", -1, "HTTP listen port for ASCOM Alpaca service (default 32323)")
 		flagBind            = flag.String("bind", "", "HTTP/UDP bind address (127.0.0.1 for localhost-only or 0.0.0.0 for LAN)")
 		flagLocalhost       = flag.Bool("localhost", false, "Bind strictly to 127.0.0.1 (localhost-only security mode)")
+		flagLang            = flag.String("lang", "", "UI language: zh, en, or auto")
 		flagDiscoveryPort   = flag.Int("discovery-port", -1, "ASCOM Alpaca UDP discovery port (default 32227)")
 		flagNoDiscovery     = flag.Bool("no-discovery", false, "Disable UDP 32227 discovery responder")
 		flagCOM             = flag.String("com", "", "Lock specific serial port (e.g. COM16)")
@@ -60,6 +61,9 @@ func main() {
 		}
 		if *flagLocalhost {
 			c.BindAddress = "127.0.0.1"
+		}
+		if *flagLang != "" {
+			c.Language = *flagLang
 		}
 		if *flagDiscoveryPort > 0 {
 			c.DiscoveryPort = *flagDiscoveryPort

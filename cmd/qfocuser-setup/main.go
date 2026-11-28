@@ -19,6 +19,7 @@ type setupFlags struct {
 	Silent    bool
 	Uninstall bool
 	TargetDir string
+	Lang      string
 }
 
 func main() {
@@ -41,6 +42,7 @@ func main() {
 		flagSilent    = flag.Bool("silent", false, "Run silent non-interactive install/update or uninstall")
 		flagUninstall = flag.Bool("uninstall", false, "Run uninstaller mode")
 		flagDir       = flag.String("dir", "", "Custom installation directory")
+		flagLang      = flag.String("lang", "", "Installer language: zh or en")
 		flagVersion   = flag.Bool("version", false, "Print installer version and exit")
 	)
 	flag.Parse()
@@ -62,6 +64,7 @@ func main() {
 		Silent:    *flagSilent,
 		Uninstall: isUninst,
 		TargetDir: strings.TrimSpace(*flagDir),
+		Lang:      strings.TrimSpace(*flagLang),
 	}); err != nil {
 		os.Exit(1)
 	}

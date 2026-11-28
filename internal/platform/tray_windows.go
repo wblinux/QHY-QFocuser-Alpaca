@@ -19,7 +19,7 @@ import (
 	"qfocuser-alpaca/internal/serialport"
 )
 
-const mainWindowClassName = "QHYQFocuserAlpacaMainWnd_v1_4_0"
+const mainWindowClassName = "QHYQFocuserAlpacaMainWnd_v1_5_0"
 
 var (
 	modUser32   = syscall.NewLazyDLL("user32.dll")
@@ -208,6 +208,7 @@ const (
 	idBtnDisconnect    = 209
 	idLblConnStatus    = 210
 	idChkLocalhostOnly = 211
+	idBtnLangToggle    = 212
 
 	idBtnJogBase = 220 // 220..227
 	idBtnHalt    = 230
@@ -247,6 +248,7 @@ const (
 	menuOpenFolder    = 1005
 	menuExit          = 1006
 	menuLocalhostOnly = 1007
+	menuToggleLang    = 1008
 )
 
 var jogSteps = [8]int{-1000, -200, -50, -10, 10, 50, 200, 1000}
@@ -394,8 +396,14 @@ type desktopAppInstance struct {
 	nid            notifyIconDataW
 
 	// Child control handles
+	grpConn          uintptr
+	lblPortMode      uintptr
 	cbPortMode       uintptr
+	btnScanPorts     uintptr
+	btnLangToggle    uintptr
+	lblDetected      uintptr
 	cbDetectedPorts  uintptr
+	lblManual        uintptr
 	edManualPort     uintptr
 	chkAutoReconnect uintptr
 	chkAutoConnect   uintptr
@@ -405,30 +413,57 @@ type desktopAppInstance struct {
 	btnDisconnect    uintptr
 	lblConnStatus    uintptr
 
-	edTarget uintptr
-	edSync   uintptr
+	grpMotion   uintptr
+	lblJog      uintptr
+	btnHalt     uintptr
+	lblGoTo     uintptr
+	edTarget    uintptr
+	btnMoveAbs  uintptr
+	lblSync     uintptr
+	edSync      uintptr
+	btnSyncPos  uintptr
+	btnSyncMid  uintptr
+	lblSyncNote uintptr
+	btnHideWin  uintptr
+	btnExitApp  uintptr
 
-	cbHoldForce  uintptr
-	cbPdnMode    uintptr
-	edIHold      uintptr
-	edIRun       uintptr
-	cbReverse    uintptr
-	cbSpeed      uintptr
-	edMaxStep    uintptr
-	edStepSize   uintptr
-	cbTempSource uintptr
-	chkTempComp  uintptr
-	edTempCoeff  uintptr
-	edTempDead   uintptr
+	grpMotor      uintptr
+	lblHoldForce  uintptr
+	cbHoldForce   uintptr
+	cbPdnMode     uintptr
+	lblIHold      uintptr
+	edIHold       uintptr
+	lblIRun       uintptr
+	edIRun        uintptr
+	lblReverse    uintptr
+	cbReverse     uintptr
+	lblSpeed      uintptr
+	cbSpeed       uintptr
+	lblMaxStep    uintptr
+	edMaxStep     uintptr
+	btnApplyLimit uintptr
+	lblStepSize   uintptr
+	edStepSize    uintptr
+	lblTempSource uintptr
+	cbTempSource  uintptr
+	chkTempComp   uintptr
+	lblTempCoeff  uintptr
+	edTempCoeff   uintptr
+	lblTempDead   uintptr
+	edTempDead    uintptr
+	btnSaveApply  uintptr
 
+	grpDiag      uintptr
 	lblDiagStats uintptr
 	chkPauseLog  uintptr
+	btnClearLog  uintptr
 	edLog        uintptr
 
 	portsCache    []serialport.PortInfo
 	lastLogSeq    uint64
 	lastBannerSig string
 	lastWinTitle  string
+	lastLang      string
 	wasConnected  bool
 
 	toastMu   sync.Mutex
@@ -515,8 +550,11 @@ func RunDesktopApp(ctx context.Context, cfg DesktopAppConfig) error {
 		posY = 20
 	}
 
-	titleStr := formatWindowTitle(cfg.Store.Get().BindAddress, cfg.HTTPPort)
+	initCfg := cfg.Store.Get()
+	initLang := config.EffectiveLanguage(initCfg.Language)
+	titleStr := formatWindowTitle(initLang, initCfg.BindAddress, cfg.HTTPPort)
 	inst.lastWinTitle = titleStr
+	inst.lastLang = initLang
 	winTitle, _ := syscall.UTF16PtrFromString(titleStr)
 	hwnd, _, err := procCreateWindowExW.Call(
 		0,
@@ -550,6 +588,7 @@ func RunDesktopApp(ctx context.Context, cfg DesktopAppConfig) error {
 
 	inst.buildControls()
 	inst.populateInitialForm()
+	inst.applyLanguageUI()
 
 	// Register System Tray icon on the same HWND
 	inst.nid = notifyIconDataW{
@@ -692,40 +731,58 @@ func (a *desktopAppInstance) addCtrl(exStyle uint32, cls, text string, style uin
 	return hwnd
 }
 
-func formatWindowTitle(bindAddr string, port int) string {
-	if config.IsLoopbackBind(bindAddr) {
-		return fmt.Sprintf("QHY Q-Focuser (高精度版) v1.4.0 — ASCOM Alpaca 电调服务与控制台  [仅本机 127.0.0.1:%d]", port)
+func (a *desktopAppInstance) lang() string {
+	return config.EffectiveLanguage(a.cfg.Store.Get().Language)
+}
+
+func (a *desktopAppInstance) tr(zh, en string) string {
+	if a.lang() == "en" {
+		return en
 	}
-	return fmt.Sprintf("QHY Q-Focuser (高精度版) v1.4.0 — ASCOM Alpaca 电调服务与控制台  [局域网 %s:%d]", bindAddr, port)
+	return zh
+}
+
+func formatWindowTitle(lang, bindAddr string, port int) string {
+	if lang == "en" {
+		if config.IsLoopbackBind(bindAddr) {
+			return fmt.Sprintf("QHY Q-Focuser (High-Precision) v1.5.0 — ASCOM Alpaca & Desktop Console  [Local 127.0.0.1:%d]", port)
+		}
+		return fmt.Sprintf("QHY Q-Focuser (High-Precision) v1.5.0 — ASCOM Alpaca & Desktop Console  [LAN %s:%d]", bindAddr, port)
+	}
+	if config.IsLoopbackBind(bindAddr) {
+		return fmt.Sprintf("QHY Q-Focuser (高精度版) v1.5.0 — ASCOM Alpaca 电调服务与控制台  [仅本机 127.0.0.1:%d]", port)
+	}
+	return fmt.Sprintf("QHY Q-Focuser (高精度版) v1.5.0 — ASCOM Alpaca 电调服务与控制台  [局域网 %s:%d]", bindAddr, port)
 }
 
 func (a *desktopAppInstance) buildControls() {
 	// === Left Column: Group 1 - Serial Connection & Network Security ===
-	a.addCtrl(0, "BUTTON", "串口连接、端口锁定与网络监听安全 (VID 28E9:018A · 9600 8N1)", bsGroupBox, 16, 134, 452, 220, 0, a.fontUIBold)
+	a.grpConn = a.addCtrl(0, "BUTTON", "", bsGroupBox, 16, 134, 452, 220, 0, a.fontUIBold)
 
-	a.addCtrl(0, "STATIC", "端口策略:", 0, 30, 161, 68, 20, 0, a.fontUI)
-	a.cbPortMode = a.addCtrl(0, "COMBOBOX", "", cbsDropdownList|wsTabStop, 100, 157, 250, 180, idCbPortMode, a.fontUI)
+	a.lblPortMode = a.addCtrl(0, "STATIC", "", 0, 30, 161, 68, 20, 0, a.fontUI)
+	a.cbPortMode = a.addCtrl(0, "COMBOBOX", "", cbsDropdownList|wsTabStop, 100, 157, 210, 180, idCbPortMode, a.fontUI)
 	comboAdd(a.cbPortMode, "自动识别 QHY (28E9:018A)", "手动锁定指定 COM 口", "内置硬件模拟器 (SIM)")
-	a.addCtrl(0, "BUTTON", "刷新串口", bsPushButton|wsTabStop, 358, 156, 96, 26, idBtnScanPorts, a.fontUI)
+	a.btnScanPorts = a.addCtrl(0, "BUTTON", "", bsPushButton|wsTabStop, 316, 156, 68, 26, idBtnScanPorts, a.fontUI)
+	a.btnLangToggle = a.addCtrl(0, "BUTTON", "", bsPushButton|wsTabStop, 390, 156, 64, 26, idBtnLangToggle, a.fontUIBold)
 
-	a.addCtrl(0, "STATIC", "发现端口:", 0, 30, 193, 68, 20, 0, a.fontUI)
+	a.lblDetected = a.addCtrl(0, "STATIC", "", 0, 30, 193, 68, 20, 0, a.fontUI)
 	a.cbDetectedPorts = a.addCtrl(0, "COMBOBOX", "", cbsDropdownList|wsTabStop, 100, 189, 224, 220, idCbDetectedPorts, a.fontMono)
-	a.addCtrl(0, "STATIC", "指定口:", 0, 332, 193, 48, 20, 0, a.fontUI)
+	a.lblManual = a.addCtrl(0, "STATIC", "", 0, 330, 193, 50, 20, 0, a.fontUI)
 	a.edManualPort = a.addCtrl(wsExClientEdge, "EDIT", "COM16", esAutoHScroll|wsTabStop, 382, 189, 72, 24, idEdManualPort, a.fontMono)
 
-	a.chkAutoReconnect = a.addCtrl(0, "BUTTON", "USB 瞬断后台自动静默重连", bsAutoCheckBox|wsTabStop, 30, 219, 212, 20, idChkAutoReconnect, a.fontUI)
-	a.chkAutoConnect = a.addCtrl(0, "BUTTON", "程序启动时自动连接电调", bsAutoCheckBox|wsTabStop, 250, 219, 204, 20, idChkAutoConnect, a.fontUI)
-	a.chkAutostart = a.addCtrl(0, "BUTTON", "随 Windows 当前用户登录自动启动 (驻留托盘，无需管理员权限)", bsAutoCheckBox|wsTabStop, 30, 242, 424, 20, idChkAutostart, a.fontUI)
-	a.chkLocalhostOnly = a.addCtrl(0, "BUTTON", "仅监听本机 127.0.0.1 (安全模式，禁止局域网与外部访问)", bsAutoCheckBox|wsTabStop, 30, 265, 424, 20, idChkLocalhostOnly, a.fontUIBold)
+	a.chkAutoReconnect = a.addCtrl(0, "BUTTON", "", bsAutoCheckBox|wsTabStop, 30, 219, 214, 20, idChkAutoReconnect, a.fontUI)
+	a.chkAutoConnect = a.addCtrl(0, "BUTTON", "", bsAutoCheckBox|wsTabStop, 250, 219, 204, 20, idChkAutoConnect, a.fontUI)
+	a.chkAutostart = a.addCtrl(0, "BUTTON", "", bsAutoCheckBox|wsTabStop, 30, 242, 424, 20, idChkAutostart, a.fontUI)
+	a.chkLocalhostOnly = a.addCtrl(0, "BUTTON", "", bsAutoCheckBox|wsTabStop, 30, 265, 424, 20, idChkLocalhostOnly, a.fontUIBold)
 
-	a.btnConnect = a.addCtrl(0, "BUTTON", "连接电调", bsPushButton|wsTabStop, 30, 292, 206, 30, idBtnConnect, a.fontUIBold)
-	a.btnDisconnect = a.addCtrl(0, "BUTTON", "断开连接", bsPushButton|wsTabStop, 248, 292, 206, 30, idBtnDisconnect, a.fontUI)
-	a.lblConnStatus = a.addCtrl(0, "STATIC", "就绪：可直接点击「连接电调」，或在 N.I.N.A. 3.2 中选择 ASCOM Alpaca 连接", 0, 30, 328, 424, 20, idLblConnStatus, a.fontUI)
+	a.btnConnect = a.addCtrl(0, "BUTTON", "", bsPushButton|wsTabStop, 30, 292, 206, 30, idBtnConnect, a.fontUIBold)
+	a.btnDisconnect = a.addCtrl(0, "BUTTON", "", bsPushButton|wsTabStop, 248, 292, 206, 30, idBtnDisconnect, a.fontUI)
+	a.lblConnStatus = a.addCtrl(0, "STATIC", "", 0, 30, 328, 424, 20, idLblConnStatus, a.fontUI)
 
 	// === Left Column: Group 2 - Motion, Halt & Sync ===
-	a.addCtrl(0, "BUTTON", "步进微调、绝对定位与手拧位置校准 (IFocuserV3)", bsGroupBox, 16, 362, 452, 292, 0, a.fontUIBold)
+	a.grpMotion = a.addCtrl(0, "BUTTON", "", bsGroupBox, 16, 362, 452, 292, 0, a.fontUIBold)
 
-	a.addCtrl(0, "STATIC", "相对步进微调 (Relative Jog):", 0, 30, 388, 260, 18, 0, a.fontUI)
+	a.lblJog = a.addCtrl(0, "STATIC", "", 0, 30, 388, 280, 18, 0, a.fontUI)
 	jogLabels := [8]string{"-1000", "-200", "-50", "-10", "+10", "+50", "+200", "+1000"}
 	for i, lbl := range jogLabels {
 		x := 30 + i*53
@@ -736,71 +793,179 @@ func (a *desktopAppInstance) buildControls() {
 		a.addCtrl(0, "BUTTON", lbl, bsPushButton|wsTabStop, x, 410, w, 30, uintptr(idBtnJogBase+i), a.fontMono)
 	}
 
-	a.addCtrl(0, "BUTTON", "■  紧急停止电机 HALT  (cmd_id:3 / 快捷键 Esc)", bsPushButton|wsTabStop, 30, 450, 424, 34, idBtnHalt, a.fontUIBold)
+	a.btnHalt = a.addCtrl(0, "BUTTON", "", bsPushButton|wsTabStop, 30, 450, 424, 34, idBtnHalt, a.fontUIBold)
 
-	a.addCtrl(0, "STATIC", "绝对目标步数 (GoTo):", 0, 30, 500, 208, 20, 0, a.fontUI)
+	a.lblGoTo = a.addCtrl(0, "STATIC", "", 0, 30, 500, 208, 20, 0, a.fontUI)
 	a.edTarget = a.addCtrl(wsExClientEdge, "EDIT", "5000", esAutoHScroll|wsTabStop, 242, 496, 108, 26, idEdTarget, a.fontMono)
-	a.addCtrl(0, "BUTTON", "移动到位", bsPushButton|wsTabStop, 358, 495, 96, 28, idBtnMoveAbs, a.fontUIBold)
+	a.btnMoveAbs = a.addCtrl(0, "BUTTON", "", bsPushButton|wsTabStop, 358, 495, 96, 28, idBtnMoveAbs, a.fontUIBold)
 
-	a.addCtrl(0, "STATIC", "重设当前位置为 (电机不动):", 0, 30, 538, 176, 20, 0, a.fontUI)
+	a.lblSync = a.addCtrl(0, "STATIC", "", 0, 30, 538, 176, 20, 0, a.fontUI)
 	a.edSync = a.addCtrl(wsExClientEdge, "EDIT", "5000", esAutoHScroll|wsTabStop, 208, 534, 88, 26, idEdSync, a.fontMono)
-	a.addCtrl(0, "BUTTON", "重设位置", bsPushButton|wsTabStop, 302, 533, 76, 28, idBtnSyncPos, a.fontUIBold)
-	a.addCtrl(0, "BUTTON", "设为中点", bsPushButton|wsTabStop, 384, 533, 70, 28, idBtnSyncMid, a.fontUI)
+	a.btnSyncPos = a.addCtrl(0, "BUTTON", "", bsPushButton|wsTabStop, 302, 533, 76, 28, idBtnSyncPos, a.fontUIBold)
+	a.btnSyncMid = a.addCtrl(0, "BUTTON", "", bsPushButton|wsTabStop, 384, 533, 70, 28, idBtnSyncMid, a.fontUI)
 
-	a.addCtrl(0, "STATIC", "说明：「重设位置」直接将电调当前步数改写为指定值（cmd_id:11，电机完全不转）；点击「设为中点」可一键设为 MaxStep/2 (默认 50000)。", 0, 30, 570, 424, 36, 0, a.fontUI)
+	a.lblSyncNote = a.addCtrl(0, "STATIC", "", 0, 30, 570, 424, 36, 0, a.fontUI)
 
-	a.addCtrl(0, "BUTTON", "隐藏窗口到右下角托盘", bsPushButton|wsTabStop, 30, 614, 206, 28, idBtnHideWin, a.fontUI)
-	a.addCtrl(0, "BUTTON", "完全退出 Alpaca 服务", bsPushButton|wsTabStop, 248, 614, 206, 28, idBtnExitApp, a.fontUI)
+	a.btnHideWin = a.addCtrl(0, "BUTTON", "", bsPushButton|wsTabStop, 30, 614, 206, 28, idBtnHideWin, a.fontUI)
+	a.btnExitApp = a.addCtrl(0, "BUTTON", "", bsPushButton|wsTabStop, 248, 614, 206, 28, idBtnExitApp, a.fontUI)
 
 	// === Right Column: Group 3 - High-Precision Direct-Drive Motor & TempComp ===
-	a.addCtrl(0, "BUTTON", "高精度版直驱电机 · 12V 天顶防溜焦与温补设置", bsGroupBox, 482, 134, 462, 272, 0, a.fontUIBold)
+	a.grpMotor = a.addCtrl(0, "BUTTON", "", bsGroupBox, 482, 134, 462, 272, 0, a.fontUIBold)
 
-	a.addCtrl(0, "STATIC", "静止保持力矩:", 0, 496, 163, 88, 20, 0, a.fontUI)
+	a.lblHoldForce = a.addCtrl(0, "STATIC", "", 0, 496, 163, 88, 20, 0, a.fontUI)
 	a.cbHoldForce = a.addCtrl(0, "COMBOBOX", "", cbsDropdownList|wsTabStop, 586, 159, 218, 160, idCbHoldForce, a.fontUI)
 	comboAdd(a.cbHoldForce, "开启锁紧 (12V 防天顶溜焦)", "断电释放 (允许手拧调焦轮)")
 	a.addCtrl(0, "STATIC", "PDN:", 0, 810, 163, 34, 20, 0, a.fontUI)
 	a.cbPdnMode = a.addCtrl(0, "COMBOBOX", "", cbsDropdownList|wsTabStop, 846, 159, 86, 140, idCbPdnMode, a.fontMono)
 	comboAdd(a.cbPdnMode, "PDN=1", "PDN=0")
 
-	a.addCtrl(0, "STATIC", "保持 IHOLD:", 0, 496, 198, 88, 20, 0, a.fontUI)
+	a.lblIHold = a.addCtrl(0, "STATIC", "", 0, 496, 198, 88, 20, 0, a.fontUI)
 	a.edIHold = a.addCtrl(wsExClientEdge, "EDIT", "4", esAutoHScroll|wsTabStop, 586, 194, 54, 24, idEdIHold, a.fontMono)
-	a.addCtrl(0, "STATIC", "(0-16)  运行 IRUN:", 0, 648, 198, 126, 20, 0, a.fontUI)
+	a.lblIRun = a.addCtrl(0, "STATIC", "", 0, 648, 198, 126, 20, 0, a.fontUI)
 	a.edIRun = a.addCtrl(wsExClientEdge, "EDIT", "8", esAutoHScroll|wsTabStop, 776, 194, 54, 24, idEdIRun, a.fontMono)
 	a.addCtrl(0, "STATIC", "(1-30)", 0, 836, 198, 56, 20, 0, a.fontUI)
 
-	a.addCtrl(0, "STATIC", "电机正反转:", 0, 496, 232, 80, 20, 0, a.fontUI)
+	a.lblReverse = a.addCtrl(0, "STATIC", "", 0, 496, 232, 80, 20, 0, a.fontUI)
 	a.cbReverse = a.addCtrl(0, "COMBOBOX", "", cbsDropdownList|wsTabStop, 578, 228, 182, 160, idCbReverse, a.fontUI)
 	comboAdd(a.cbReverse, "标准方向 (Normal)", "硬件反向 (cmd_id:7)", "驱动坐标反向 (强制反向)")
-	a.addCtrl(0, "STATIC", "速度:", 0, 768, 232, 38, 20, 0, a.fontUI)
+	a.lblSpeed = a.addCtrl(0, "STATIC", "", 0, 768, 232, 38, 20, 0, a.fontUI)
 	a.cbSpeed = a.addCtrl(0, "COMBOBOX", "", cbsDropdownList|wsTabStop, 808, 228, 124, 240, idCbSpeed, a.fontMono)
 	comboAdd(a.cbSpeed, "1 (最快·推荐)", "2", "3", "4 (中速)", "5", "6", "7", "8 (最慢·重载)")
 
-	a.addCtrl(0, "STATIC", "软限位Max:", 0, 496, 266, 80, 20, 0, a.fontUI)
+	a.lblMaxStep = a.addCtrl(0, "STATIC", "", 0, 496, 266, 80, 20, 0, a.fontUI)
 	a.edMaxStep = a.addCtrl(wsExClientEdge, "EDIT", "100000", esAutoHScroll|wsTabStop, 578, 262, 84, 24, idEdMaxStep, a.fontMono)
-	a.addCtrl(0, "BUTTON", "应用限位", bsPushButton|wsTabStop, 666, 261, 72, 26, idBtnApplyLimit, a.fontUIBold)
-	a.addCtrl(0, "STATIC", "步长(µm):", 0, 746, 266, 68, 20, 0, a.fontUI)
+	a.btnApplyLimit = a.addCtrl(0, "BUTTON", "", bsPushButton|wsTabStop, 666, 261, 72, 26, idBtnApplyLimit, a.fontUIBold)
+	a.lblStepSize = a.addCtrl(0, "STATIC", "", 0, 746, 266, 68, 20, 0, a.fontUI)
 	a.edStepSize = a.addCtrl(wsExClientEdge, "EDIT", "1.0", esAutoHScroll|wsTabStop, 816, 262, 116, 24, idEdStepSize, a.fontMono)
 
-	a.addCtrl(0, "STATIC", "温度来源:", 0, 496, 300, 80, 20, 0, a.fontUI)
+	a.lblTempSource = a.addCtrl(0, "STATIC", "", 0, 496, 300, 80, 20, 0, a.fontUI)
 	a.cbTempSource = a.addCtrl(0, "COMBOBOX", "", cbsDropdownList|wsTabStop, 578, 296, 354, 160, idCbTempSource, a.fontUI)
 	comboAdd(a.cbTempSource, "自动 (优先外置探头，未插探头回退芯片温度)", "仅外置温度探头 (未接报未实现)", "仅板载芯片温度")
 
-	a.chkTempComp = a.addCtrl(0, "BUTTON", "开启驱动自动温补", bsAutoCheckBox|wsTabStop, 496, 333, 136, 22, idChkTempComp, a.fontUI)
-	a.addCtrl(0, "STATIC", "系数(步/°C):", 0, 638, 335, 76, 20, 0, a.fontUI)
+	a.chkTempComp = a.addCtrl(0, "BUTTON", "", bsAutoCheckBox|wsTabStop, 496, 333, 136, 22, idChkTempComp, a.fontUI)
+	a.lblTempCoeff = a.addCtrl(0, "STATIC", "", 0, 638, 335, 76, 20, 0, a.fontUI)
 	a.edTempCoeff = a.addCtrl(wsExClientEdge, "EDIT", "0", esAutoHScroll|wsTabStop, 716, 331, 64, 24, idEdTempCoeff, a.fontMono)
-	a.addCtrl(0, "STATIC", "死区(°C):", 0, 788, 335, 58, 20, 0, a.fontUI)
+	a.lblTempDead = a.addCtrl(0, "STATIC", "", 0, 788, 335, 58, 20, 0, a.fontUI)
 	a.edTempDead = a.addCtrl(wsExClientEdge, "EDIT", "0.5", esAutoHScroll|wsTabStop, 848, 331, 84, 24, idEdTempDead, a.fontMono)
 
-	a.addCtrl(0, "BUTTON", "保存并立即下发电机 / 软限位 / 温度参数", bsPushButton|wsTabStop, 496, 366, 436, 30, idBtnSaveApply, a.fontUIBold)
+	a.btnSaveApply = a.addCtrl(0, "BUTTON", "", bsPushButton|wsTabStop, 496, 366, 436, 30, idBtnSaveApply, a.fontUIBold)
 
 	// === Right Column: Group 4 - Serial JSON Diagnostics & Absorbed Frames ===
-	a.addCtrl(0, "BUTTON", "串口 JSON 收发环形日志与错位帧自动吸收诊断", bsGroupBox, 482, 416, 462, 238, 0, a.fontUIBold)
+	a.grpDiag = a.addCtrl(0, "BUTTON", "", bsGroupBox, 482, 416, 462, 238, 0, a.fontUIBold)
 
-	a.lblDiagStats = a.addCtrl(0, "STATIC", "TX: 0 | RX: 0 | 吸收: 0 | 重发: 0 | 自愈: 0", 0, 496, 441, 436, 20, idLblDiagStats, a.fontMono)
-	a.chkPauseLog = a.addCtrl(0, "BUTTON", "暂停滚动刷新", bsAutoCheckBox|wsTabStop, 496, 464, 130, 22, idChkPauseLog, a.fontUI)
-	a.addCtrl(0, "BUTTON", "清空日志", bsPushButton|wsTabStop, 840, 463, 92, 24, idBtnClearLog, a.fontUI)
+	a.lblDiagStats = a.addCtrl(0, "STATIC", "", 0, 496, 441, 436, 20, idLblDiagStats, a.fontMono)
+	a.chkPauseLog = a.addCtrl(0, "BUTTON", "", bsAutoCheckBox|wsTabStop, 496, 464, 150, 22, idChkPauseLog, a.fontUI)
+	a.btnClearLog = a.addCtrl(0, "BUTTON", "", bsPushButton|wsTabStop, 840, 463, 92, 24, idBtnClearLog, a.fontUI)
 
-	a.edLog = a.addCtrl(wsExClientEdge, "EDIT", "等待串口通信帧...\r\n", esMultiline|esAutoVScroll|esReadOnly|wsVScroll, 496, 492, 436, 150, idEdLog, a.fontMono)
+	a.edLog = a.addCtrl(wsExClientEdge, "EDIT", "", esMultiline|esAutoVScroll|esReadOnly|wsVScroll, 496, 492, 436, 150, idEdLog, a.fontMono)
+}
+
+func (a *desktopAppInstance) applyLanguageUI() {
+	isEn := a.lang() == "en"
+
+	setCtrlText(a.grpConn, a.tr(
+		"串口连接、端口锁定与网络监听安全 (VID 28E9:018A · 9600 8N1)",
+		"Serial Link, Port Lock & Network Security (28E9:018A · 9600 8N1)",
+	))
+	setCtrlText(a.lblPortMode, a.tr("端口策略:", "Port Mode:"))
+	if isEn {
+		comboReplaceItems(a.cbPortMode, "Auto Detect QHY (28E9:018A)", "Manual Lock COM Port", "Built-in Simulator (SIM)")
+	} else {
+		comboReplaceItems(a.cbPortMode, "自动识别 QHY (28E9:018A)", "手动锁定指定 COM 口", "内置硬件模拟器 (SIM)")
+	}
+	setCtrlText(a.btnScanPorts, a.tr("刷新串口", "Rescan"))
+	setCtrlText(a.btnLangToggle, a.tr("English", "中文"))
+	setCtrlText(a.lblDetected, a.tr("发现端口:", "Detected:"))
+	setCtrlText(a.lblManual, a.tr("指定口:", "Port:"))
+
+	setCtrlText(a.chkAutoReconnect, a.tr("USB 瞬断后台自动静默重连", "Auto-reconnect on USB drop"))
+	setCtrlText(a.chkAutoConnect, a.tr("程序启动时自动连接电调", "Auto-connect on startup"))
+	setCtrlText(a.chkAutostart, a.tr("随 Windows 当前用户登录自动启动 (驻留托盘，无需管理员权限)", "Start automatically at Windows login (System Tray, no Admin)"))
+	setCtrlText(a.chkLocalhostOnly, a.tr("仅监听本机 127.0.0.1 (安全模式，禁止局域网与外部访问)", "Listen on 127.0.0.1 only (Localhost Security Mode, block LAN)"))
+
+	setCtrlText(a.btnConnect, a.tr("连接电调", "Connect"))
+	setCtrlText(a.btnDisconnect, a.tr("断开连接", "Disconnect"))
+	setCtrlText(a.lblConnStatus, a.tr(
+		"就绪：可直接点击「连接电调」，或在 N.I.N.A. 3.2 中选择 ASCOM Alpaca 连接",
+		"Ready: Click 'Connect' or connect via ASCOM Alpaca inside N.I.N.A. 3.2",
+	))
+
+	setCtrlText(a.grpMotion, a.tr(
+		"步进微调、绝对定位与手拧位置校准 (IFocuserV3)",
+		"Relative Jog, Absolute GoTo & Position Sync (IFocuserV3)",
+	))
+	setCtrlText(a.lblJog, a.tr("相对步进微调 (Relative Jog):", "Relative Step Jog:"))
+	setCtrlText(a.btnHalt, a.tr(
+		"■  紧急停止电机 HALT  (cmd_id:3 / 快捷键 Esc)",
+		"■  EMERGENCY HALT MOTOR  (cmd_id:3 / Esc)",
+	))
+	setCtrlText(a.lblGoTo, a.tr("绝对目标步数 (GoTo):", "Target Position (GoTo):"))
+	setCtrlText(a.btnMoveAbs, a.tr("移动到位", "Move To"))
+	setCtrlText(a.lblSync, a.tr("重设当前位置为 (电机不动):", "Set Current Pos (No Move):"))
+	setCtrlText(a.btnSyncPos, a.tr("重设位置", "Set Pos"))
+	setCtrlText(a.btnSyncMid, a.tr("设为中点", "Midpoint"))
+	setCtrlText(a.lblSyncNote, a.tr(
+		"说明：「重设位置」直接将电调当前步数改写为指定值（cmd_id:11，电机完全不转）；点击「设为中点」可一键设为 MaxStep/2 (默认 50000)。",
+		"Note: 'Set Pos' overwrites the internal step counter without moving the motor (cmd_id:11). 'Midpoint' sets position to MaxStep/2.",
+	))
+	setCtrlText(a.btnHideWin, a.tr("隐藏窗口到右下角托盘", "Hide Window to Tray"))
+	setCtrlText(a.btnExitApp, a.tr("完全退出 Alpaca 服务", "Quit Alpaca Service"))
+
+	setCtrlText(a.grpMotor, a.tr(
+		"高精度版直驱电机 · 12V 天顶防溜焦与温补设置",
+		"High-Precision Direct Drive · 12V Hold Torque & TempComp",
+	))
+	setCtrlText(a.lblHoldForce, a.tr("静止保持力矩:", "Hold Torque:"))
+	if isEn {
+		comboReplaceItems(a.cbHoldForce, "Enabled (12V Anti-Slip Lock)", "Released (Allow Manual Knob)")
+	} else {
+		comboReplaceItems(a.cbHoldForce, "开启锁紧 (12V 防天顶溜焦)", "断电释放 (允许手拧调焦轮)")
+	}
+	setCtrlText(a.lblIHold, a.tr("保持 IHOLD:", "Hold IHOLD:"))
+	setCtrlText(a.lblIRun, a.tr("(0-16)  运行 IRUN:", "(0-16)  Run IRUN:"))
+	setCtrlText(a.lblReverse, a.tr("电机正反转:", "Direction:"))
+	if isEn {
+		comboReplaceItems(a.cbReverse, "Normal Direction", "Hardware Reverse (cmd:7)", "Software Invert (Force Rev)")
+		comboReplaceItems(a.cbSpeed, "1 (Fast·Rec)", "2", "3", "4 (Medium)", "5", "6", "7", "8 (Slow·Heavy)")
+	} else {
+		comboReplaceItems(a.cbReverse, "标准方向 (Normal)", "硬件反向 (cmd_id:7)", "驱动坐标反向 (强制反向)")
+		comboReplaceItems(a.cbSpeed, "1 (最快·推荐)", "2", "3", "4 (中速)", "5", "6", "7", "8 (最慢·重载)")
+	}
+	setCtrlText(a.lblSpeed, a.tr("速度:", "Spd:"))
+	setCtrlText(a.lblMaxStep, a.tr("软限位Max:", "MaxStep:"))
+	setCtrlText(a.btnApplyLimit, a.tr("应用限位", "Set Max"))
+	setCtrlText(a.lblStepSize, a.tr("步长(µm):", "Step(µm):"))
+	setCtrlText(a.lblTempSource, a.tr("温度来源:", "Temp Src:"))
+	if isEn {
+		comboReplaceItems(a.cbTempSource,
+			"Auto (External Probe first, fallback to Chip Temp)",
+			"External Probe Only (error if unplugged)",
+			"On-board Chip Sensor Only",
+		)
+	} else {
+		comboReplaceItems(a.cbTempSource,
+			"自动 (优先外置探头，未插探头回退芯片温度)",
+			"仅外置温度探头 (未接报未实现)",
+			"仅板载芯片温度",
+		)
+	}
+	setCtrlText(a.chkTempComp, a.tr("开启驱动自动温补", "Auto TempComp"))
+	setCtrlText(a.lblTempCoeff, a.tr("系数(步/°C):", "Steps/°C:"))
+	setCtrlText(a.lblTempDead, a.tr("死区(°C):", "Dead(°C):"))
+	setCtrlText(a.btnSaveApply, a.tr("保存并立即下发电机 / 软限位 / 温度参数", "Save & Apply Motor / Soft Limit / TempComp Settings"))
+
+	setCtrlText(a.grpDiag, a.tr(
+		"串口 JSON 收发环形日志与错位帧自动吸收诊断",
+		"Serial JSON Ring Log & Out-of-Order Frame Diagnostics",
+	))
+	setCtrlText(a.chkPauseLog, a.tr("暂停滚动刷新", "Pause Auto-Scroll"))
+	setCtrlText(a.btnClearLog, a.tr("清空日志", "Clear Log"))
+
+	a.scanPortsUI()
+	a.lastLogSeq = ^uint64(0)
+	a.lastBannerSig = ""
+	a.lastWinTitle = ""
+	_, _, _ = procInvalidateRect.Call(a.hwnd, 0, 1)
 }
 
 func (a *desktopAppInstance) populateInitialForm() {
@@ -872,7 +1037,7 @@ func (a *desktopAppInstance) scanPortsUI() {
 	a.portsCache = ports
 	manual := strings.TrimSpace(getCtrlText(a.edManualPort))
 	if len(ports) == 0 {
-		comboAdd(a.cbDetectedPorts, "(未检测到串口，可在右侧手动输入)")
+		comboAdd(a.cbDetectedPorts, a.tr("(未检测到串口，可在右侧手动输入)", "(No COM port detected; enter manually)"))
 		comboSetSel(a.cbDetectedPorts, 0)
 		return
 	}
@@ -918,9 +1083,22 @@ func (a *desktopAppInstance) refreshUI() {
 	}
 	a.wasConnected = st.Connected
 
+	curCfg := a.cfg.Store.Get()
+	curLang := config.EffectiveLanguage(curCfg.Language)
+	if curLang != a.lastLang {
+		a.lastLang = curLang
+		a.applyLanguageUI()
+	}
+
 	// Update diagnostics line
-	diagLine := fmt.Sprintf("TX: %d | RX: %d | 吸收: %d | 重发: %d | 自愈: %d",
-		st.Stats.TxFrames, st.Stats.RxFrames, st.Stats.AbsorbedFrames, st.Stats.RetriedCommands, st.Stats.ReconnectCount)
+	var diagLine string
+	if curLang == "en" {
+		diagLine = fmt.Sprintf("TX: %d | RX: %d | Absorbed: %d | Retry: %d | Healed: %d",
+			st.Stats.TxFrames, st.Stats.RxFrames, st.Stats.AbsorbedFrames, st.Stats.RetriedCommands, st.Stats.ReconnectCount)
+	} else {
+		diagLine = fmt.Sprintf("TX: %d | RX: %d | 吸收: %d | 重发: %d | 自愈: %d",
+			st.Stats.TxFrames, st.Stats.RxFrames, st.Stats.AbsorbedFrames, st.Stats.RetriedCommands, st.Stats.ReconnectCount)
+	}
 	setCtrlText(a.lblDiagStats, diagLine)
 
 	// Update ring log if unpaused and new entries arrived
@@ -933,7 +1111,7 @@ func (a *desktopAppInstance) refreshUI() {
 			a.lastLogSeq = newest
 			var sb strings.Builder
 			if len(st.RecentLogs) == 0 {
-				sb.WriteString("等待串口通信帧...\r\n")
+				sb.WriteString(a.tr("等待串口通信帧...\r\n", "Waiting for serial JSON frames...\r\n"))
 			} else {
 				for _, item := range st.RecentLogs {
 					sb.WriteString(item.Timestamp)
@@ -957,9 +1135,8 @@ func (a *desktopAppInstance) refreshUI() {
 		}
 	}
 
-	// Keep window title & localhost checkbox synchronized with active bind address
-	curCfg := a.cfg.Store.Get()
-	wantTitle := formatWindowTitle(curCfg.BindAddress, a.cfg.HTTPPort)
+	// Keep window title & localhost checkbox synchronized with active bind address & language
+	wantTitle := formatWindowTitle(curLang, curCfg.BindAddress, a.cfg.HTTPPort)
 	if wantTitle != a.lastWinTitle {
 		a.lastWinTitle = wantTitle
 		setCtrlText(a.hwnd, wantTitle)
@@ -967,8 +1144,8 @@ func (a *desktopAppInstance) refreshUI() {
 	}
 
 	// Invalidate top instrument banner ONLY when visual readout values changed
-	sig := fmt.Sprintf("%v|%v|%v|%v|%v|%s|%s|%s|%s|%d|%d|%d|%.2f|%v|%.2f|%.2f|%.1f|%d",
-		st.Connected, st.IsMoving, st.Reconnecting, st.Reverse, st.SoftwareReverse, curCfg.BindAddress,
+	sig := fmt.Sprintf("%s|%v|%v|%v|%v|%v|%s|%s|%s|%s|%d|%d|%d|%.2f|%v|%.2f|%.2f|%.1f|%d",
+		curLang, st.Connected, st.IsMoving, st.Reconnecting, st.Reverse, st.SoftwareReverse, curCfg.BindAddress,
 		st.ActivePort, st.FirmwareVersion, st.BoardVersion,
 		st.Position, st.TargetPosition, st.MaxStep, st.StepSizeMicrons,
 		st.ExternalProbePresent, st.ExternalTempC, st.ChipTempC, st.VoltageV, discHits)
@@ -980,18 +1157,18 @@ func (a *desktopAppInstance) refreshUI() {
 
 	// Update System Tray icon & tooltip
 	icon := a.iconSlate
-	tip := fmt.Sprintf("QHY Q-Focuser · 未连接 (Alpaca :%d)", a.cfg.HTTPPort)
+	tip := fmt.Sprintf(a.tr("QHY Q-Focuser · 未连接 (Alpaca :%d)", "QHY Q-Focuser · Disconnected (Alpaca :%d)"), a.cfg.HTTPPort)
 	if st.Connected {
 		if st.IsMoving {
 			icon = a.iconAmber
-			tip = fmt.Sprintf("QHY Q-Focuser · %s 移动中 (Pos %d)", st.ActivePort, st.Position)
+			tip = fmt.Sprintf(a.tr("QHY Q-Focuser · %s 移动中 (Pos %d)", "QHY Q-Focuser · %s Moving (Pos %d)"), st.ActivePort, st.Position)
 		} else {
 			icon = a.iconGreen
-			tip = fmt.Sprintf("QHY Q-Focuser · %s 已连接 (Pos %d)", st.ActivePort, st.Position)
+			tip = fmt.Sprintf(a.tr("QHY Q-Focuser · %s 已连接 (Pos %d)", "QHY Q-Focuser · %s Connected (Pos %d)"), st.ActivePort, st.Position)
 		}
 	} else if st.Reconnecting {
 		icon = a.iconAmber
-		tip = "QHY Q-Focuser · USB 静默重连中..."
+		tip = a.tr("QHY Q-Focuser · USB 静默重连中...", "QHY Q-Focuser · USB Reconnecting...")
 	}
 	if a.nid.HIcon != icon {
 		a.nid.HIcon = icon
@@ -1057,18 +1234,18 @@ func (a *desktopAppInstance) paintWindow(hwnd uintptr) {
 
 	// Card 1: Position & Travel Bar (x=16..340)
 	drawCard(16, 12, 324, 100)
-	posTitle := "当前步数 POSITION"
+	posTitle := a.tr("当前步数 POSITION", "POSITION (STEPS)")
 	if st.SoftwareReverse {
-		posTitle = "当前步数 POSITION [坐标反向]"
+		posTitle = a.tr("当前步数 POSITION [坐标反向]", "POSITION [SW-INVERT]")
 	} else if st.Reverse {
-		posTitle = "当前步数 POSITION [硬件反向]"
+		posTitle = a.tr("当前步数 POSITION [硬件反向]", "POSITION [HW-REVERSE]")
 	}
 	drawText(memDC, a.fontBannerSub, rgb(0x8E, 0xA2, 0xB6), a.sc(28), a.sc(18), a.sc(216), a.sc(18), posTitle)
 
 	if st.IsMoving {
-		drawText(memDC, a.fontUIBold, rgb(0xFF, 0xCC, 0x70), a.sc(246), a.sc(18), a.sc(84), a.sc(18), "● 移动中")
+		drawText(memDC, a.fontUIBold, rgb(0xFF, 0xCC, 0x70), a.sc(242), a.sc(18), a.sc(88), a.sc(18), a.tr("● 移动中", "● MOVING"))
 	} else if st.Connected {
-		drawText(memDC, a.fontUIBold, rgb(0x52, 0xDF, 0xD0), a.sc(256), a.sc(18), a.sc(74), a.sc(18), "● 静止")
+		drawText(memDC, a.fontUIBold, rgb(0x52, 0xDF, 0xD0), a.sc(254), a.sc(18), a.sc(76), a.sc(18), a.tr("● 静止", "● IDLE"))
 	}
 
 	posText := "---"
@@ -1081,7 +1258,8 @@ func (a *desktopAppInstance) paintWindow(hwnd uintptr) {
 	if st.Connected {
 		tgtStr = strconv.Itoa(st.TargetPosition)
 	}
-	subPos := fmt.Sprintf("目标: %s   |   当量: %.2f µm   |   限位: %d", tgtStr, st.StepSizeMicrons, st.MaxStep)
+	subPos := fmt.Sprintf(a.tr("目标: %s   |   当量: %.2f µm   |   限位: %d", "Target: %s  |  Step: %.2f µm  |  Max: %d"),
+		tgtStr, st.StepSizeMicrons, st.MaxStep)
 	drawText(memDC, a.fontBannerSub, rgb(0x95, 0xA8, 0xBC), a.sc(28), a.sc(78), a.sc(300), a.sc(18), subPos)
 
 	// Progress track
@@ -1103,72 +1281,75 @@ func (a *desktopAppInstance) paintWindow(hwnd uintptr) {
 
 	// Card 2: Connection & Alpaca Server Status (x=352..640)
 	drawCard(352, 12, 288, 100)
-	connHeadline := "○  未连接电调"
+	connHeadline := a.tr("○  未连接电调", "○  Disconnected")
 	connColor := rgb(0x95, 0xA8, 0xBC)
 	if st.Connected {
-		connHeadline = fmt.Sprintf("●  已连接 · %s", st.ActivePort)
+		connHeadline = fmt.Sprintf(a.tr("●  已连接 · %s", "●  Connected · %s"), st.ActivePort)
 		connColor = rgb(0x52, 0xDF, 0xD0)
 	} else if st.Reconnecting || st.Connecting {
-		connHeadline = "●  USB 静默重连 / 握手中..."
+		connHeadline = a.tr("●  USB 静默重连 / 握手中...", "●  Reconnecting / Handshaking...")
 		connColor = rgb(0xFF, 0xCC, 0x70)
 	}
 	drawText(memDC, a.fontUIBold, connColor, a.sc(366), a.sc(19), a.sc(262), a.sc(22), connHeadline)
 
-	fwInfo := fmt.Sprintf("固件: %s   板卡: %s   MCU: %s",
+	fwInfo := fmt.Sprintf(a.tr("固件: %s   板卡: %s   MCU: %s", "FW: %s   Board: %s   MCU: %s"),
 		dashIfEmpty(st.FirmwareVersion), dashIfEmpty(st.BoardVersion), dashIfEmpty(st.DeviceID))
 	drawText(memDC, a.fontBannerSub, rgb(0xD0, 0xDC, 0xE8), a.sc(366), a.sc(46), a.sc(262), a.sc(18), fwInfo)
 
 	bindAddr := a.cfg.Store.Get().BindAddress
-	alpacaInfo := fmt.Sprintf("Alpaca %s:%d (局域网开放) | 发现 %d 次", bindAddr, a.cfg.HTTPPort, discHits)
+	alpacaInfo := fmt.Sprintf(a.tr("Alpaca %s:%d (局域网开放) | 发现 %d 次", "Alpaca %s:%d (LAN Open) | Disc: %d"),
+		bindAddr, a.cfg.HTTPPort, discHits)
 	alpacaColor := rgb(0x8E, 0xA2, 0xB6)
 	if config.IsLoopbackBind(bindAddr) {
-		alpacaInfo = fmt.Sprintf("Alpaca 127.0.0.1:%d (仅本机安全) | 发现 %d 次", a.cfg.HTTPPort, discHits)
+		alpacaInfo = fmt.Sprintf(a.tr("Alpaca 127.0.0.1:%d (仅本机安全) | 发现 %d 次", "Alpaca 127.0.0.1:%d (Local Only) | Disc: %d"),
+			a.cfg.HTTPPort, discHits)
 		alpacaColor = rgb(0x52, 0xDF, 0xD0)
 	}
 	drawText(memDC, a.fontBannerSub, alpacaColor, a.sc(366), a.sc(68), a.sc(262), a.sc(18), alpacaInfo)
-	drawText(memDC, a.fontBannerSub, rgb(0x63, 0x8A, 0x9E), a.sc(366), a.sc(88), a.sc(262), a.sc(18), "N.I.N.A. 3.2 → 电调 → ASCOM Alpaca 秒连")
+	drawText(memDC, a.fontBannerSub, rgb(0x63, 0x8A, 0x9E), a.sc(366), a.sc(88), a.sc(262), a.sc(18),
+		a.tr("N.I.N.A. 3.2 → 电调 → ASCOM Alpaca 秒连", "N.I.N.A. 3.2 → Focuser → ASCOM Alpaca Ready"))
 
 	// Card 3..5: Sensor Telemetry Tiles (x=652..944)
 	extVal := "--"
 	chipVal := "--"
 	voltVal := "--"
-	voltSub := "供电待检测"
+	voltSub := a.tr("供电待检测", "Waiting")
 	voltSubColor := rgb(0x8E, 0xA2, 0xB6)
 	if st.Connected && st.HasTelemetry {
 		if st.ExternalProbePresent {
 			extVal = fmt.Sprintf("%.1f °C", st.ExternalTempC)
 		} else {
-			extVal = "未接探头"
+			extVal = a.tr("未接探头", "No Probe")
 		}
 		chipVal = fmt.Sprintf("%.1f °C", st.ChipTempC)
 		if st.VoltageIsRawADC {
-			voltVal = "12V在线"
-			voltSub = fmt.Sprintf("ADC %d · 保持就绪", st.RawVoltageADC)
+			voltVal = a.tr("12V在线", "12V OK")
+			voltSub = fmt.Sprintf(a.tr("ADC %d · 保持就绪", "ADC %d · Hold OK"), st.RawVoltageADC)
 			voltSubColor = rgb(0x52, 0xDF, 0xD0)
 		} else {
 			voltVal = fmt.Sprintf("%.1f V", st.VoltageV)
 			if st.Has12VPower {
-				voltSub = "12V 保持力矩就绪"
+				voltSub = a.tr("12V 保持力矩就绪", "12V Hold Ready")
 				voltSubColor = rgb(0x52, 0xDF, 0xD0)
 			} else {
-				voltSub = "仅USB (需>11.5V)"
+				voltSub = a.tr("仅USB (需>11.5V)", "USB Only (<11.5V)")
 				voltSubColor = rgb(0xFF, 0xCC, 0x70)
 			}
 		}
 	}
 
 	drawCard(652, 12, 92, 100)
-	drawText(memDC, a.fontBannerSub, rgb(0x8E, 0xA2, 0xB6), a.sc(661), a.sc(20), a.sc(76), a.sc(18), "外置探头")
+	drawText(memDC, a.fontBannerSub, rgb(0x8E, 0xA2, 0xB6), a.sc(661), a.sc(20), a.sc(76), a.sc(18), a.tr("外置探头", "Ext Probe"))
 	drawText(memDC, a.fontBannerVal, rgb(0xFF, 0xFF, 0xFF), a.sc(661), a.sc(48), a.sc(78), a.sc(26), extVal)
-	drawText(memDC, a.fontBannerSub, rgb(0x6E, 0x82, 0x96), a.sc(661), a.sc(82), a.sc(76), a.sc(18), "o_t 传感器")
+	drawText(memDC, a.fontBannerSub, rgb(0x6E, 0x82, 0x96), a.sc(661), a.sc(82), a.sc(76), a.sc(18), a.tr("o_t 传感器", "o_t Sensor"))
 
 	drawCard(750, 12, 92, 100)
-	drawText(memDC, a.fontBannerSub, rgb(0x8E, 0xA2, 0xB6), a.sc(759), a.sc(20), a.sc(76), a.sc(18), "芯片温度")
+	drawText(memDC, a.fontBannerSub, rgb(0x8E, 0xA2, 0xB6), a.sc(759), a.sc(20), a.sc(76), a.sc(18), a.tr("芯片温度", "Chip Temp"))
 	drawText(memDC, a.fontBannerVal, rgb(0xFF, 0xFF, 0xFF), a.sc(759), a.sc(48), a.sc(78), a.sc(26), chipVal)
-	drawText(memDC, a.fontBannerSub, rgb(0x6E, 0x82, 0x96), a.sc(759), a.sc(82), a.sc(76), a.sc(18), "c_t 板载")
+	drawText(memDC, a.fontBannerSub, rgb(0x6E, 0x82, 0x96), a.sc(759), a.sc(82), a.sc(76), a.sc(18), a.tr("c_t 板载", "c_t Die"))
 
 	drawCard(848, 12, 96, 100)
-	drawText(memDC, a.fontBannerSub, rgb(0x8E, 0xA2, 0xB6), a.sc(857), a.sc(20), a.sc(80), a.sc(18), "供电电压")
+	drawText(memDC, a.fontBannerSub, rgb(0x8E, 0xA2, 0xB6), a.sc(857), a.sc(20), a.sc(80), a.sc(18), a.tr("供电电压", "12V Supply"))
 	drawText(memDC, a.fontBannerVal, rgb(0xFF, 0xFF, 0xFF), a.sc(857), a.sc(48), a.sc(82), a.sc(26), voltVal)
 	drawText(memDC, a.fontBannerSub, voltSubColor, a.sc(855), a.sc(82), a.sc(86), a.sc(18), voltSub)
 
@@ -1228,27 +1409,28 @@ func (a *desktopAppInstance) triggerConnectAsync() {
 		c.AutoReconnect = autoReconn
 		c.AutoConnectOnStart = autoStartConn
 	})
-	setCtrlText(a.lblConnStatus, "正在打开串口并进行 Q-Focuser 版本握手...")
+	setCtrlText(a.lblConnStatus, a.tr("正在打开串口并进行 Q-Focuser 版本握手...", "Opening serial port & performing Q-Focuser handshake..."))
 
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
 		defer cancel()
 		if err := a.cfg.Manager.Connect(ctx); err != nil {
-			a.postToast("连接失败: " + err.Error())
+			a.postToast(a.tr("连接失败: ", "Connection failed: ") + err.Error())
 			return
 		}
 		st := a.cfg.Manager.Snapshot()
-		a.postToast(fmt.Sprintf("已连接 %s (固件 %s, 当前步数 %d)", st.ActivePort, st.FirmwareVersion, st.Position))
+		a.postToast(fmt.Sprintf(a.tr("已连接 %s (固件 %s, 当前步数 %d)", "Connected on %s (FW %s, Position %d)"),
+			st.ActivePort, st.FirmwareVersion, st.Position))
 	}()
 }
 
 func (a *desktopAppInstance) triggerDisconnectAsync() {
-	setCtrlText(a.lblConnStatus, "正在断开电调连接...")
+	setCtrlText(a.lblConnStatus, a.tr("正在断开电调连接...", "Disconnecting focuser..."))
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		_ = a.cfg.Manager.Disconnect(ctx)
-		a.postToast("已断开电调串口连接")
+		a.postToast(a.tr("已断开电调串口连接", "Disconnected from focuser"))
 	}()
 }
 
@@ -1261,7 +1443,8 @@ func (a *desktopAppInstance) applyBindModeAsync(loopbackOnly bool) {
 	_ = a.cfg.Store.Update(func(c *config.Config) {
 		c.BindAddress = targetBind
 	})
-	setCtrlText(a.lblConnStatus, fmt.Sprintf("正在热切换网络监听地址为 %s:%d...", targetBind, a.cfg.HTTPPort))
+	setCtrlText(a.lblConnStatus, fmt.Sprintf(a.tr("正在热切换网络监听地址为 %s:%d...", "Switching network listener to %s:%d..."),
+		targetBind, a.cfg.HTTPPort))
 
 	go func() {
 		if a.cfg.OnRebind != nil {
@@ -1269,14 +1452,17 @@ func (a *desktopAppInstance) applyBindModeAsync(loopbackOnly bool) {
 				_ = a.cfg.Store.Update(func(c *config.Config) {
 					c.BindAddress = prevBind
 				})
-				a.postToast("切换监听地址失败: " + err.Error())
+				a.postToast(a.tr("切换监听地址失败: ", "Failed to rebind address: ") + err.Error())
 				return
 			}
 		}
 		if loopbackOnly {
-			a.postToast(fmt.Sprintf("已切换为仅本机 127.0.0.1:%d（外部网络已隔离；若 N.I.N.A. 原连局域网 IP 请刷新电调列表）", a.cfg.HTTPPort))
+			a.postToast(fmt.Sprintf(a.tr(
+				"已切换为仅本机 127.0.0.1:%d（外部网络已隔离；若 N.I.N.A. 原连局域网 IP 请刷新电调列表）",
+				"Switched to Localhost 127.0.0.1:%d only (LAN blocked; refresh Focuser list in N.I.N.A. if needed)",
+			), a.cfg.HTTPPort))
 		} else {
-			a.postToast(fmt.Sprintf("已切换为局域网开放监听 0.0.0.0:%d", a.cfg.HTTPPort))
+			a.postToast(fmt.Sprintf(a.tr("已切换为局域网开放监听 0.0.0.0:%d", "Switched to LAN open listener 0.0.0.0:%d"), a.cfg.HTTPPort))
 		}
 	}()
 }
@@ -1286,21 +1472,21 @@ func (a *desktopAppInstance) triggerHaltAsync() {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		if err := a.cfg.Manager.Halt(ctx); err != nil {
-			a.postToast("急停提示: " + err.Error())
+			a.postToast(a.tr("急停提示: ", "Halt notice: ") + err.Error())
 			return
 		}
-		a.postToast("已发送紧急停止指令 (HALT)")
+		a.postToast(a.tr("已发送紧急停止指令 (HALT)", "Emergency HALT sent"))
 	}()
 }
 
-func directionModeFromIndex(idx int) (hwRev bool, swRev bool, label string) {
+func (a *desktopAppInstance) directionModeFromIndex(idx int) (hwRev bool, swRev bool, label string) {
 	switch idx {
 	case 1:
-		return true, false, "硬件反向 (cmd_id:7)"
+		return true, false, a.tr("硬件反向 (cmd_id:7)", "Hardware Reverse (cmd:7)")
 	case 2:
-		return false, true, "驱动坐标反向 (强制反向)"
+		return false, true, a.tr("驱动坐标反向 (强制反向)", "Software Invert (Force Rev)")
 	default:
-		return false, false, "标准方向 (Normal)"
+		return false, false, a.tr("标准方向 (Normal)", "Normal Direction")
 	}
 }
 
@@ -1313,10 +1499,13 @@ func (a *desktopAppInstance) handleSaveApplyMotor() {
 	ihold, err1 := strconv.Atoi(strings.TrimSpace(getCtrlText(a.edIHold)))
 	irun, err2 := strconv.Atoi(strings.TrimSpace(getCtrlText(a.edIRun)))
 	if err1 != nil || err2 != nil {
-		setCtrlText(a.lblConnStatus, "参数错误：保持电流 IHOLD (0-16) 与运行电流 IRUN (1-30) 需为整数")
+		setCtrlText(a.lblConnStatus, a.tr(
+			"参数错误：保持电流 IHOLD (0-16) 与运行电流 IRUN (1-30) 需为整数",
+			"Invalid input: IHOLD (0-16) and IRUN (1-30) must be integers",
+		))
 		return
 	}
-	hwRev, swRev, dirLabel := directionModeFromIndex(comboGetSel(a.cbReverse))
+	hwRev, swRev, dirLabel := a.directionModeFromIndex(comboGetSel(a.cbReverse))
 	speed := comboGetSel(a.cbSpeed) + 1
 	if speed < 1 || speed > 8 {
 		speed = 1
@@ -1324,7 +1513,10 @@ func (a *desktopAppInstance) handleSaveApplyMotor() {
 	maxStep, err3 := strconv.Atoi(strings.TrimSpace(getCtrlText(a.edMaxStep)))
 	stepSize, err4 := strconv.ParseFloat(strings.TrimSpace(getCtrlText(a.edStepSize)), 64)
 	if err3 != nil || maxStep < 1000 || err4 != nil || stepSize <= 0 {
-		setCtrlText(a.lblConnStatus, "参数错误：请检查 MaxStep (>=1000) 与 StepSize (>0)")
+		setCtrlText(a.lblConnStatus, a.tr(
+			"参数错误：请检查 MaxStep (>=1000) 与 StepSize (>0)",
+			"Invalid input: MaxStep must be >=1000 and StepSize >0",
+		))
 		return
 	}
 
@@ -1351,28 +1543,34 @@ func (a *desktopAppInstance) handleSaveApplyMotor() {
 	})
 	_ = a.cfg.Manager.SetTempComp(tempComp)
 
-	setCtrlText(a.lblConnStatus, "正在保存并向电调下发电机、方向、软限位、保持力矩与温补参数...")
+	setCtrlText(a.lblConnStatus, a.tr(
+		"正在保存并向电调下发电机、方向、软限位、保持力矩与温补参数...",
+		"Saving & applying motor, direction, MaxStep, hold torque & TempComp...",
+	))
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
 		defer cancel()
 		if err := a.cfg.Manager.SetDirectionMode(ctx, hwRev, swRev); err != nil {
-			a.postToast("正反转设置失败: " + err.Error())
+			a.postToast(a.tr("正反转设置失败: ", "Direction update failed: ") + err.Error())
 			return
 		}
 		if err := a.cfg.Manager.SetMaxStep(ctx, maxStep); err != nil {
-			a.postToast("软限位设置失败: " + err.Error())
+			a.postToast(a.tr("软限位设置失败: ", "MaxStep update failed: ") + err.Error())
 			return
 		}
 		if err := a.cfg.Manager.SetSpeed(ctx, speed); err != nil {
-			a.postToast("速度设置失败: " + err.Error())
+			a.postToast(a.tr("速度设置失败: ", "Speed update failed: ") + err.Error())
 			return
 		}
 		if err := a.cfg.Manager.SetHoldSettings(ctx, holdForce, ihold, irun, pdnMode); err != nil {
-			a.postToast("保持力矩设置失败: " + err.Error())
+			a.postToast(a.tr("保持力矩设置失败: ", "Hold torque update failed: ") + err.Error())
 			return
 		}
 		st := a.cfg.Manager.Snapshot()
-		a.postToast(fmt.Sprintf("参数已生效：限位 %d、当前步数 %d、方向「%s」、速度 %d 档", st.MaxStep, st.Position, dirLabel, speed))
+		a.postToast(fmt.Sprintf(a.tr(
+			"参数已生效：限位 %d、当前步数 %d、方向「%s」、速度 %d 档",
+			"Settings applied: MaxStep %d, Pos %d, Dir '%s', Speed %d",
+		), st.MaxStep, st.Position, dirLabel, speed))
 	}()
 }
 
@@ -1381,7 +1579,10 @@ func (a *desktopAppInstance) applyLimitAndStepSize(explicitClick bool) {
 	stepSize, err2 := strconv.ParseFloat(strings.TrimSpace(getCtrlText(a.edStepSize)), 64)
 	if err1 != nil || maxStep < 1000 || maxStep > 2000000 || err2 != nil || stepSize <= 0 {
 		if explicitClick {
-			setCtrlText(a.lblConnStatus, "参数错误：软限位 MaxStep 需在 1000 ~ 2000000 之间，步长需 > 0")
+			setCtrlText(a.lblConnStatus, a.tr(
+				"参数错误：软限位 MaxStep 需在 1000 ~ 2000000 之间，步长需 > 0",
+				"Invalid input: MaxStep must be 1000..2000000 and Step(µm) > 0",
+			))
 		}
 		return
 	}
@@ -1393,17 +1594,34 @@ func (a *desktopAppInstance) applyLimitAndStepSize(explicitClick bool) {
 	_ = a.cfg.Store.Update(func(c *config.Config) {
 		c.StepSizeMicrons = stepSize
 	})
-	setCtrlText(a.lblConnStatus, fmt.Sprintf("正在应用软限位 MaxStep = %d...", maxStep))
+	setCtrlText(a.lblConnStatus, fmt.Sprintf(a.tr("正在应用软限位 MaxStep = %d...", "Applying MaxStep = %d..."), maxStep))
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 		if err := a.cfg.Manager.SetMaxStep(ctx, maxStep); err != nil {
-			a.postToast("设置软限位失败: " + err.Error())
+			a.postToast(a.tr("设置软限位失败: ", "Failed to set MaxStep: ") + err.Error())
 			return
 		}
 		st := a.cfg.Manager.Snapshot()
-		a.postToast(fmt.Sprintf("软限位已生效：上限 %d 步，当量 %.2f µm（当前步数保持 %d）", st.MaxStep, st.StepSizeMicrons, st.Position))
+		a.postToast(fmt.Sprintf(a.tr(
+			"软限位已生效：上限 %d 步，当量 %.2f µm（当前步数保持 %d）",
+			"Soft limit applied: MaxStep %d, Step %.2f µm (Position preserved at %d)",
+		), st.MaxStep, st.StepSizeMicrons, st.Position))
 	}()
+}
+
+func (a *desktopAppInstance) toggleLanguage() {
+	next := "en"
+	if a.lang() == "en" {
+		next = "zh"
+	}
+	_ = a.cfg.Store.Update(func(c *config.Config) {
+		c.Language = next
+	})
+	a.lastLang = next
+	a.applyLanguageUI()
+	a.refreshUI()
+	setCtrlText(a.lblConnStatus, a.tr("已切换界面语言为：简体中文", "Switched UI language to: English"))
 }
 
 func (a *desktopAppInstance) handleControlCommand(id int, notifyCode int) {
@@ -1452,18 +1670,24 @@ func (a *desktopAppInstance) handleControlCommand(id int, notifyCode int) {
 			})
 		}
 
+	case id == idBtnLangToggle || id == menuToggleLang:
+		a.toggleLanguage()
+
 	case id == idCbReverse && notifyCode == cbnSelChange:
-		hwRev, swRev, dirLabel := directionModeFromIndex(comboGetSel(a.cbReverse))
-		setCtrlText(a.lblConnStatus, fmt.Sprintf("正在切换电机方向为「%s」...", dirLabel))
+		hwRev, swRev, dirLabel := a.directionModeFromIndex(comboGetSel(a.cbReverse))
+		setCtrlText(a.lblConnStatus, fmt.Sprintf(a.tr("正在切换电机方向为「%s」...", "Switching motor direction to '%s'..."), dirLabel))
 		go func() {
 			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 			defer cancel()
 			if err := a.cfg.Manager.SetDirectionMode(ctx, hwRev, swRev); err != nil {
-				a.postToast("切换电机方向失败: " + err.Error())
+				a.postToast(a.tr("切换电机方向失败: ", "Direction change failed: ") + err.Error())
 				return
 			}
 			st := a.cfg.Manager.Snapshot()
-			a.postToast(fmt.Sprintf("电机方向已立即切换为「%s」（当前步数 %d）", dirLabel, st.Position))
+			a.postToast(fmt.Sprintf(a.tr(
+				"电机方向已立即切换为「%s」（当前步数 %d）",
+				"Direction switched to '%s' (Position %d)",
+			), dirLabel, st.Position))
 		}()
 
 	case id == idCbSpeed && notifyCode == cbnSelChange:
@@ -1471,15 +1695,15 @@ func (a *desktopAppInstance) handleControlCommand(id int, notifyCode int) {
 		if speed < 1 || speed > 8 {
 			speed = 1
 		}
-		setCtrlText(a.lblConnStatus, fmt.Sprintf("正在切换电机速度为 %d 档...", speed))
+		setCtrlText(a.lblConnStatus, fmt.Sprintf(a.tr("正在切换电机速度为 %d 档...", "Switching motor speed to level %d..."), speed))
 		go func() {
 			ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 			defer cancel()
 			if err := a.cfg.Manager.SetSpeed(ctx, speed); err != nil {
-				a.postToast("切换速度档位失败: " + err.Error())
+				a.postToast(a.tr("切换速度档位失败: ", "Speed change failed: ") + err.Error())
 				return
 			}
-			a.postToast(fmt.Sprintf("电机速度档位已立即切换为 %d 档", speed))
+			a.postToast(fmt.Sprintf(a.tr("电机速度档位已立即切换为 %d 档", "Motor speed switched to level %d"), speed))
 		}()
 
 	case (id == idCbHoldForce || id == idCbPdnMode) && notifyCode == cbnSelChange:
@@ -1497,18 +1721,18 @@ func (a *desktopAppInstance) handleControlCommand(id int, notifyCode int) {
 		if v, err := strconv.Atoi(strings.TrimSpace(getCtrlText(a.edIRun))); err == nil {
 			irun = v
 		}
-		setCtrlText(a.lblConnStatus, "正在更新 12V 静止保持力矩 / PDN 设置...")
+		setCtrlText(a.lblConnStatus, a.tr("正在更新 12V 静止保持力矩 / PDN 设置...", "Updating 12V hold torque / PDN settings..."))
 		go func() {
 			ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 			defer cancel()
 			if err := a.cfg.Manager.SetHoldSettings(ctx, holdForce, ihold, irun, pdnMode); err != nil {
-				a.postToast("更新保持力矩失败: " + err.Error())
+				a.postToast(a.tr("更新保持力矩失败: ", "Hold torque update failed: ") + err.Error())
 				return
 			}
 			if holdForce {
-				a.postToast(fmt.Sprintf("静止保持力矩已开启锁紧 (PDN=%d)", pdnMode))
+				a.postToast(fmt.Sprintf(a.tr("静止保持力矩已开启锁紧 (PDN=%d)", "Hold torque locked (PDN=%d)"), pdnMode))
 			} else {
-				a.postToast("静止保持力矩已释放，现在可手拧调焦轮粗调")
+				a.postToast(a.tr("静止保持力矩已释放，现在可手拧调焦轮粗调", "Hold torque released for manual coarse focus"))
 			}
 		}()
 
@@ -1523,20 +1747,20 @@ func (a *desktopAppInstance) handleControlCommand(id int, notifyCode int) {
 		_ = a.cfg.Store.Update(func(c *config.Config) {
 			c.TemperatureSource = tempSrc
 		})
-		setCtrlText(a.lblConnStatus, "ASCOM 温度来源策略已更新")
+		setCtrlText(a.lblConnStatus, a.tr("ASCOM 温度来源策略已更新", "ASCOM temperature source updated"))
 
 	case id == idChkTempComp:
 		want := getCheck(a.chkTempComp)
 		_ = a.cfg.Manager.SetTempComp(want)
 		if want {
-			setCtrlText(a.lblConnStatus, "已开启驱动自动温度补偿")
+			setCtrlText(a.lblConnStatus, a.tr("已开启驱动自动温度补偿", "Driver automatic TempComp enabled"))
 		} else {
-			setCtrlText(a.lblConnStatus, "已关闭驱动自动温度补偿")
+			setCtrlText(a.lblConnStatus, a.tr("已关闭驱动自动温度补偿", "Driver automatic TempComp disabled"))
 		}
 
 	case id == idBtnScanPorts:
 		a.scanPortsUI()
-		setCtrlText(a.lblConnStatus, fmt.Sprintf("串口列表已刷新，发现 %d 个候选端口", len(a.portsCache)))
+		setCtrlText(a.lblConnStatus, fmt.Sprintf(a.tr("串口列表已刷新，发现 %d 个候选端口", "Serial port list refreshed (%d port(s) found)"), len(a.portsCache)))
 
 	case id == idChkAutoReconnect || id == idChkAutoConnect:
 		ar := getCheck(a.chkAutoReconnect)
@@ -1551,11 +1775,11 @@ func (a *desktopAppInstance) handleControlCommand(id int, notifyCode int) {
 			want := getCheck(a.chkAutostart)
 			if err := a.cfg.Autostart.SetEnabled(want); err != nil {
 				setCheck(a.chkAutostart, a.cfg.Autostart.IsEnabled())
-				setCtrlText(a.lblConnStatus, "设置开机启动失败: "+err.Error())
+				setCtrlText(a.lblConnStatus, a.tr("设置开机启动失败: ", "Failed to update Windows startup: ")+err.Error())
 			} else if want {
-				setCtrlText(a.lblConnStatus, "已开启当前用户 Windows 登录自动启动")
+				setCtrlText(a.lblConnStatus, a.tr("已开启当前用户 Windows 登录自动启动", "Enabled automatic launch at Windows login"))
 			} else {
-				setCtrlText(a.lblConnStatus, "已关闭 Windows 登录自动启动")
+				setCtrlText(a.lblConnStatus, a.tr("已关闭 Windows 登录自动启动", "Disabled automatic launch at Windows login"))
 			}
 		}
 
@@ -1575,11 +1799,11 @@ func (a *desktopAppInstance) handleControlCommand(id int, notifyCode int) {
 			ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
 			defer cancel()
 			if err := a.cfg.Manager.MoveRelative(ctx, delta); err != nil {
-				a.postToast("步进移动失败: " + err.Error())
+				a.postToast(a.tr("步进移动失败: ", "Relative jog failed: ") + err.Error())
 				return
 			}
 			st := a.cfg.Manager.Snapshot()
-			a.postToast(fmt.Sprintf("相对步进 %+d -> 目标步数 %d", delta, st.TargetPosition))
+			a.postToast(fmt.Sprintf(a.tr("相对步进 %+d -> 目标步数 %d", "Relative jog %+d -> Target %d"), delta, st.TargetPosition))
 		}()
 
 	case id == idBtnHalt || id == idCancelEsc:
@@ -1588,22 +1812,25 @@ func (a *desktopAppInstance) handleControlCommand(id int, notifyCode int) {
 	case id == idBtnMoveAbs:
 		target, err := strconv.Atoi(strings.TrimSpace(getCtrlText(a.edTarget)))
 		if err != nil {
-			setCtrlText(a.lblConnStatus, "请输入有效的整数目标步数")
+			setCtrlText(a.lblConnStatus, a.tr("请输入有效的整数目标步数", "Please enter a valid integer target position"))
 			return
 		}
 		st := a.cfg.Manager.Snapshot()
 		if st.Connected && !st.IsMoving && target == st.Position {
-			setCtrlText(a.lblConnStatus, fmt.Sprintf("当前电调已在步数 %d，请修改目标步数后再点击「移动到位」", target))
+			setCtrlText(a.lblConnStatus, fmt.Sprintf(a.tr(
+				"当前电调已在步数 %d，请修改目标步数后再点击「移动到位」",
+				"Focuser is already at position %d; change Target before clicking 'Move To'",
+			), target))
 			return
 		}
 		go func() {
 			ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
 			defer cancel()
 			if err := a.cfg.Manager.Move(ctx, target); err != nil {
-				a.postToast("绝对移动失败: " + err.Error())
+				a.postToast(a.tr("绝对移动失败: ", "Absolute move failed: ") + err.Error())
 				return
 			}
-			a.postToast(fmt.Sprintf("开始移动到目标步数 %d", target))
+			a.postToast(fmt.Sprintf(a.tr("开始移动到目标步数 %d", "Moving to target position %d"), target))
 		}()
 
 	case id == idBtnSyncPos || id == idBtnSyncMid:
@@ -1615,22 +1842,22 @@ func (a *desktopAppInstance) handleControlCommand(id int, notifyCode int) {
 			var err error
 			pos, err = strconv.Atoi(strings.TrimSpace(getCtrlText(a.edSync)))
 			if err != nil {
-				setCtrlText(a.lblConnStatus, "请输入有效的整数指定步数（例如 50000 或 0）")
+				setCtrlText(a.lblConnStatus, a.tr("请输入有效的整数指定步数（例如 50000 或 0）", "Please enter a valid integer position (e.g. 50000 or 0)"))
 				return
 			}
 		}
-		setCtrlText(a.lblConnStatus, fmt.Sprintf("正在将电调当前位置重设为 %d（电机不转动）...", pos))
+		setCtrlText(a.lblConnStatus, fmt.Sprintf(a.tr("正在将电调当前位置重设为 %d（电机不转动）...", "Setting current focuser position to %d (no motor movement)..."), pos))
 		go func() {
 			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 			defer cancel()
 			if err := a.cfg.Manager.SyncPosition(ctx, pos); err != nil {
-				a.postToast("重设当前位置失败: " + err.Error())
+				a.postToast(a.tr("重设当前位置失败: ", "Set current position failed: ") + err.Error())
 				return
 			}
 			if a.hwnd != 0 {
 				_, _, _ = procPostMessageW.Call(a.hwnd, wmAppSyncInputs, uintptr(pos), 0)
 			}
-			a.postToast(fmt.Sprintf("已将当前位置重设为 %d（cmd_id:11，电机未移动）", pos))
+			a.postToast(fmt.Sprintf(a.tr("已将当前位置重设为 %d（cmd_id:11，电机未移动）", "Current position set to %d (cmd_id:11, motor did not move)"), pos))
 		}()
 
 	case id == idBtnSaveApply:
@@ -1689,39 +1916,40 @@ func (a *desktopAppInstance) showTrayContextMenu() {
 	defer procDestroyMenu.Call(hMenu)
 
 	st := a.cfg.Manager.Snapshot()
-	statusLine := fmt.Sprintf("QHY Q-Focuser [未连接 · Alpaca :%d]", a.cfg.HTTPPort)
-	connLabel := "立即连接电调"
+	statusLine := fmt.Sprintf(a.tr("QHY Q-Focuser [未连接 · Alpaca :%d]", "QHY Q-Focuser [Disconnected · Alpaca :%d]"), a.cfg.HTTPPort)
+	connLabel := a.tr("立即连接电调", "Connect Focuser")
 	if st.Connected {
-		statusLine = fmt.Sprintf("QHY Q-Focuser [%s · 步数 %d]", st.ActivePort, st.Position)
-		connLabel = "断开电调连接"
+		statusLine = fmt.Sprintf(a.tr("QHY Q-Focuser [%s · 步数 %d]", "QHY Q-Focuser [%s · Pos %d]"), st.ActivePort, st.Position)
+		connLabel = a.tr("断开电调连接", "Disconnect Focuser")
 	} else if st.Reconnecting {
-		statusLine = "QHY Q-Focuser [USB 自动重连中...]"
-		connLabel = "停止重连并断开"
+		statusLine = a.tr("QHY Q-Focuser [USB 自动重连中...]", "QHY Q-Focuser [USB Auto-Reconnecting...]")
+		connLabel = a.tr("停止重连并断开", "Stop Reconnecting & Disconnect")
 	}
 
 	appendMenuItem(hMenu, mfString|mfGrayed, 0, statusLine)
 	appendMenuItem(hMenu, mfSeparator, 0, "")
-	appendMenuItem(hMenu, mfString, menuShowWindow, "打开主控制窗口")
+	appendMenuItem(hMenu, mfString, menuShowWindow, a.tr("打开主控制窗口", "Show Control Window"))
 	appendMenuItem(hMenu, mfString, menuToggleConn, connLabel)
 	if st.Connected {
-		appendMenuItem(hMenu, mfString, menuHalt, "紧急停止电机 (Halt)")
+		appendMenuItem(hMenu, mfString, menuHalt, a.tr("紧急停止电机 (Halt)", "Emergency Halt Motor"))
 	}
 	appendMenuItem(hMenu, mfSeparator, 0, "")
 	localFlags := uint32(mfString)
 	if config.IsLoopbackBind(a.cfg.Store.Get().BindAddress) {
 		localFlags |= mfChecked
 	}
-	appendMenuItem(hMenu, localFlags, menuLocalhostOnly, "仅监听本机 127.0.0.1 (安全模式)")
+	appendMenuItem(hMenu, localFlags, menuLocalhostOnly, a.tr("仅监听本机 127.0.0.1 (安全模式)", "Listen on 127.0.0.1 Only (Security Mode)"))
 	if a.cfg.Autostart != nil && a.cfg.Autostart.Supported() {
 		flags := uint32(mfString)
 		if a.cfg.Autostart.IsEnabled() {
 			flags |= mfChecked
 		}
-		appendMenuItem(hMenu, flags, menuAutostart, "开机自动启动 (当前用户)")
+		appendMenuItem(hMenu, flags, menuAutostart, a.tr("开机自动启动 (当前用户)", "Start Automatically at Windows Login"))
 	}
-	appendMenuItem(hMenu, mfString, menuOpenFolder, "打开配置文件所在目录")
+	appendMenuItem(hMenu, mfString, menuToggleLang, a.tr("Switch Language to English", "切换界面语言为中文"))
+	appendMenuItem(hMenu, mfString, menuOpenFolder, a.tr("打开配置文件所在目录", "Open Configuration Folder"))
 	appendMenuItem(hMenu, mfSeparator, 0, "")
-	appendMenuItem(hMenu, mfString, menuExit, "退出 Q-Focuser Alpaca 服务")
+	appendMenuItem(hMenu, mfString, menuExit, a.tr("退出 Q-Focuser Alpaca 服务", "Quit Q-Focuser Alpaca Service"))
 
 	var pt point
 	_, _, _ = procGetCursorPos.Call(uintptr(unsafe.Pointer(&pt)))
@@ -1841,6 +2069,20 @@ func comboAdd(hwnd uintptr, items ...string) {
 	for _, s := range items {
 		u16, _ := syscall.UTF16PtrFromString(s)
 		_, _, _ = procSendMessageW.Call(hwnd, cbAddString, 0, uintptr(unsafe.Pointer(u16)))
+	}
+}
+
+func comboReplaceItems(hwnd uintptr, items ...string) {
+	if hwnd == 0 {
+		return
+	}
+	sel := comboGetSel(hwnd)
+	_, _, _ = procSendMessageW.Call(hwnd, cbResetContent, 0, 0)
+	comboAdd(hwnd, items...)
+	if sel >= 0 && sel < len(items) {
+		comboSetSel(hwnd, sel)
+	} else if len(items) > 0 {
+		comboSetSel(hwnd, 0)
 	}
 }
 

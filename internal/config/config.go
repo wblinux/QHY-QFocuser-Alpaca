@@ -21,6 +21,7 @@ const (
 // Config holds persistent runtime, serial, motor, and ASCOM Alpaca settings.
 type Config struct {
 	SchemaVersion    int    `json:"schema_version"`
+	Language         string `json:"language"` // "auto" | "zh" | "en"
 	HTTPPort         int    `json:"http_port"`
 	BindAddress      string `json:"bind_address"`
 	DiscoveryEnabled bool   `json:"discovery_enabled"`
@@ -69,6 +70,7 @@ type Config struct {
 func Default() Config {
 	return Config{
 		SchemaVersion:           CurrentSchemaVersion,
+		Language:                "auto",
 		HTTPPort:                32323,
 		BindAddress:             "127.0.0.1",
 		DiscoveryEnabled:        true,
@@ -111,6 +113,14 @@ func Default() Config {
 }
 
 func (c *Config) Normalize() {
+	switch strings.ToLower(strings.TrimSpace(c.Language)) {
+	case "zh", "zh-cn", "zh-tw", "zh-hk", "cn":
+		c.Language = "zh"
+	case "en", "en-us", "en-gb":
+		c.Language = "en"
+	default:
+		c.Language = "auto"
+	}
 	if c.HTTPPort < 0 || c.HTTPPort > 65535 {
 		c.HTTPPort = 32323
 	}
@@ -360,6 +370,19 @@ func (s *Store) saveLocked() error {
 		}
 	}
 	return nil
+}
+
+// EffectiveLanguage returns "zh" or "en", resolving "auto" against the OS UI language.
+func EffectiveLanguage(pref string) string {
+	p := strings.ToLower(strings.TrimSpace(pref))
+	switch {
+	case strings.HasPrefix(p, "zh") || p == "cn":
+		return "zh"
+	case strings.HasPrefix(p, "en"):
+		return "en"
+	default:
+		return DetectSystemLanguage()
+	}
 }
 
 // IsLoopbackBind returns true when addr restricts listening to the local machine (127.0.0.1 / localhost).

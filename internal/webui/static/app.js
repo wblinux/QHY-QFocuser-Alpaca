@@ -6,6 +6,23 @@
   let formInitialized = false;
   let lastLogSeq = 0;
   let toastTimer = null;
+  let currentLang = "zh";
+
+  const tr = (zh, en) => (currentLang === "en" ? en : zh);
+
+  function applyStaticLang(lang) {
+    currentLang = lang === "en" ? "en" : "zh";
+    document.documentElement.lang = currentLang === "en" ? "en" : "zh-CN";
+    document.title = tr(
+      "QHY Q-Focuser (高精度版) · ASCOM Alpaca 本地控制台",
+      "QHY Q-Focuser (High-Precision) · ASCOM Alpaca Console"
+    );
+    $("btnLangSwitch").textContent = currentLang === "en" ? "中文" : "English";
+
+    for (const el of document.querySelectorAll("[data-zh][data-en]")) {
+      el.textContent = currentLang === "en" ? el.dataset.en : el.dataset.zh;
+    }
+  }
 
   function showToast(msg, isError = false) {
     const el = $("toastBanner");
@@ -26,7 +43,7 @@
     });
     const data = await resp.json().catch(() => ({ ok: false, error: `HTTP ${resp.status}` }));
     if (!resp.ok || data.ok === false) {
-      throw new Error(data.error || `请求失败 (${resp.status})`);
+      throw new Error(data.error || `HTTP ${resp.status}`);
     }
     return data;
   }
@@ -38,7 +55,7 @@
     if (!ports || ports.length === 0) {
       const opt = document.createElement("option");
       opt.value = manualPort || "COM16";
-      opt.textContent = "未扫描到串口 (手动输入)";
+      opt.textContent = tr("未扫描到串口 (手动输入)", "No COM port detected (manual)");
       sel.appendChild(opt);
       return;
     }
@@ -57,31 +74,47 @@
   }
 
   function renderState(payload) {
-    const { config: cfg, state: st, ports, discovery_hits, autostart_supported, autostart_enabled } = payload;
+    const {
+      config: cfg,
+      effective_language,
+      state: st,
+      ports,
+      discovery_hits,
+      autostart_supported,
+      autostart_enabled,
+    } = payload;
 
-    $("alpacaEndpointInfo").textContent =
-      `ASCOM Alpaca: http://${window.location.host} · Focuser #0 · UDP 发现响应 ${discovery_hits || 0} 次`;
+    const effLang = effective_language || "zh";
+    if (effLang !== currentLang) {
+      applyStaticLang(effLang);
+      populatePorts(ports, cfg.manual_port);
+    }
 
-    // Connection pill
+    $("alpacaEndpointInfo").textContent = tr(
+      `ASCOM Alpaca: http://${window.location.host} · Focuser #0 · UDP 发现响应 ${discovery_hits || 0} 次`,
+      `ASCOM Alpaca: http://${window.location.host} · Focuser #0 · UDP Discovery Hits: ${discovery_hits || 0}`
+    );
+
     const pill = $("connPill");
     const pillText = $("connPillText");
     if (st.connected) {
       pill.dataset.state = "connected";
-      pillText.textContent = `已连接 · ${st.active_port}`;
+      pillText.textContent = tr(`已连接 · ${st.active_port}`, `Connected · ${st.active_port}`);
     } else if (st.reconnecting || st.connecting) {
       pill.dataset.state = "reconnecting";
-      pillText.textContent = st.reconnecting ? "USB 静默重连中..." : "正在握手...";
+      pillText.textContent = st.reconnecting
+        ? tr("USB 静默重连中...", "USB Reconnecting...")
+        : tr("正在握手...", "Handshaking...");
     } else {
       pill.dataset.state = "disconnected";
-      pillText.textContent = "未连接";
+      pillText.textContent = tr("未连接", "Disconnected");
     }
 
     $("btnConnect").disabled = st.connected || st.connecting;
     $("btnDisconnect").disabled = !st.connected && !st.reconnecting;
 
-    // Position & Motion
     $("motionBadge").dataset.moving = st.is_moving ? "true" : "false";
-    $("motionBadge").textContent = st.is_moving ? "MOVING · 移动中" : "IDLE · 静止";
+    $("motionBadge").textContent = st.is_moving ? tr("MOVING · 移动中", "MOVING") : tr("IDLE · 静止", "IDLE");
     $("valPosition").textContent = st.connected ? String(st.position) : "---";
     $("valTarget").textContent = st.connected ? String(st.target_position) : "---";
     $("valStepSize").textContent = `${Number(st.step_size_microns || 1).toFixed(2)} µm`;
@@ -89,30 +122,31 @@
 
     if (st.connected) {
       const microns = (st.position * (st.step_size_microns || 1)).toFixed(1);
-      $("valMicrons").textContent = `折合行程 ${microns} µm · 软限位 0 ~ ${st.max_step}`;
+      $("valMicrons").textContent = tr(
+        `折合行程 ${microns} µm · 软限位 0 ~ ${st.max_step}`,
+        `Travel ${microns} µm · Limit 0 ~ ${st.max_step}`
+      );
       const pct = Math.max(0, Math.min(100, (st.position / Math.max(1, st.max_step)) * 100));
       $("travelBarFill").style.width = `${pct.toFixed(2)}%`;
     } else {
-      $("valMicrons").textContent = `软限位 0 ~ ${st.max_step} steps`;
+      $("valMicrons").textContent = `0 ~ ${st.max_step} steps`;
       $("travelBarFill").style.width = "0%";
     }
 
-    // 12V & Hold Torque status
     const pBadge = $("power12VBadge");
     if (!st.connected || !st.has_telemetry) {
       pBadge.dataset.ok = "false";
-      pBadge.textContent = "12V 待检测";
+      pBadge.textContent = tr("12V 待检测", "12V Waiting");
     } else if (st.has_12v_power) {
       pBadge.dataset.ok = "true";
       pBadge.textContent = st.voltage_is_raw_adc
-        ? `12V 供电就绪 (ADC ${st.raw_voltage_adc})`
-        : `${st.voltage_v.toFixed(1)}V · 保持力矩就绪`;
+        ? tr(`12V 供电就绪 (ADC ${st.raw_voltage_adc})`, `12V Hold Ready (ADC ${st.raw_voltage_adc})`)
+        : tr(`${st.voltage_v.toFixed(1)}V · 保持力矩就绪`, `${st.voltage_v.toFixed(1)}V · Hold Ready`);
     } else {
       pBadge.dataset.ok = "false";
-      pBadge.textContent = `${st.voltage_v.toFixed(1)}V · 仅 USB 供电 (需 >11.5V)`;
+      pBadge.textContent = tr(`${st.voltage_v.toFixed(1)}V · 仅 USB (需 >11.5V)`, `${st.voltage_v.toFixed(1)}V · USB Only (<11.5V)`);
     }
 
-    // Hardware metadata & errors
     $("metaPort").textContent = st.active_port || "-";
     $("metaFW").textContent = st.firmware_version || "-";
     $("metaBoard").textContent = st.board_version || "-";
@@ -120,32 +154,34 @@
 
     const errEl = $("valLastError");
     if (st.last_error) {
-      errEl.textContent = `最近状态提示: ${st.last_error}`;
+      errEl.textContent = `${tr("状态提示", "Notice")}: ${st.last_error}`;
       errEl.hidden = false;
     } else {
       errEl.hidden = true;
     }
 
-    // Sensors
     if (st.connected && st.has_telemetry) {
-      $("valExtTemp").textContent = st.external_probe_present ? `${st.external_temp_c.toFixed(2)} °C` : "未接探头";
+      $("valExtTemp").textContent = st.external_probe_present
+        ? `${st.external_temp_c.toFixed(2)} °C`
+        : tr("未接探头", "No Probe");
       $("valChipTemp").textContent = `${st.chip_temp_c.toFixed(2)} °C`;
-      $("valVoltage").textContent = st.voltage_is_raw_adc ? `12V (ADC ${st.raw_voltage_adc})` : `${st.voltage_v.toFixed(1)} V`;
+      $("valVoltage").textContent = st.voltage_is_raw_adc
+        ? `12V (ADC ${st.raw_voltage_adc})`
+        : `${st.voltage_v.toFixed(1)} V`;
     } else {
       $("valExtTemp").textContent = "--";
       $("valChipTemp").textContent = "--";
       $("valVoltage").textContent = "--";
     }
 
-    // Counters
     $("cntTx").textContent = String(st.stats.tx_frames);
     $("cntRx").textContent = String(st.stats.rx_frames);
     $("cntAbsorbed").textContent = String(st.stats.absorbed_frames);
     $("cntRetries").textContent = `${st.stats.retried_commands} / ${st.stats.reconnect_count}`;
 
-    // Initialize editable controls once (don't clobber while user types)
     if (!formInitialized) {
       formInitialized = true;
+      applyStaticLang(effLang);
       populatePorts(ports, cfg.manual_port);
       $("selectPortMode").value = cfg.port_mode;
       $("inputManualPort").value = cfg.manual_port || "COM16";
@@ -179,7 +215,6 @@
       $("chkLocalhostOnly").checked = cfg.bind_address === "127.0.0.1" || cfg.bind_address === "localhost";
     }
 
-    // Render Ring Log unless paused
     if (!$("chkPauseLog").checked) {
       renderLogs(st.recent_logs || []);
     }
@@ -190,7 +225,7 @@
     if (!logs.length) {
       if (lastLogSeq !== 0) {
         lastLogSeq = 0;
-        box.innerHTML = '<div class="log-empty">等待串口通信帧...</div>';
+        box.innerHTML = `<div class="log-empty">${tr("等待串口通信帧...", "Waiting for serial JSON frames...")}</div>`;
       }
       return;
     }
@@ -237,12 +272,23 @@
       if (data && data.ok) {
         renderState(data);
       }
-    } catch (_) {
-      // Server temporarily unreachable
-    }
+    } catch (_) {}
   }
 
   function bindEvents() {
+    $("btnLangSwitch").addEventListener("click", async () => {
+      try {
+        const next = currentLang === "en" ? "zh" : "en";
+        await apiPost("/api/local/settings", { language: next });
+        applyStaticLang(next);
+        lastLogSeq = -1;
+        await refreshState();
+        showToast(tr("已切换界面语言为：简体中文", "Switched UI language to: English"));
+      } catch (err) {
+        showToast(err.message, true);
+      }
+    });
+
     $("selectDetectedPorts").addEventListener("change", (e) => {
       if (e.target.value) {
         $("inputManualPort").value = e.target.value;
@@ -253,7 +299,7 @@
       try {
         const res = await apiPost("/api/local/ports/scan");
         populatePorts(res.ports, $("inputManualPort").value);
-        showToast(`已刷新串口列表，发现 ${(res.ports || []).length} 个候选端口`);
+        showToast(tr(`已刷新串口列表，发现 ${(res.ports || []).length} 个候选端口`, `Scanned ${(res.ports || []).length} serial port(s)`));
       } catch (err) {
         showToast(err.message, true);
       }
@@ -261,17 +307,14 @@
 
     $("btnConnect").addEventListener("click", async () => {
       try {
-        const mode = $("selectPortMode").value;
-        const manual = $("inputManualPort").value.trim();
-        await apiPost("/api/local/connect", { port_mode: mode, manual_port: manual });
+        await apiPost("/api/local/connect", {
+          port_mode: $("selectPortMode").value,
+          manual_port: $("inputManualPort").value.trim(),
+        });
         await refreshState();
-        const st = $("valPosition").textContent;
-        $("inputTargetPos").value = st !== "---" ? st : "5000";
-        $("inputSyncPos").value = st !== "---" ? st : "5000";
-        showToast("QHY Q-Focuser 握手连接成功");
+        showToast(tr("已成功连接 Q-Focuser 电调", "Connected to QHY Q-Focuser"));
       } catch (err) {
-        showToast(`连接失败: ${err.message}`, true);
-        await refreshState();
+        showToast(err.message, true);
       }
     });
 
@@ -279,7 +322,7 @@
       try {
         await apiPost("/api/local/disconnect");
         await refreshState();
-        showToast("已断开电调连接");
+        showToast(tr("已断开电调连接", "Disconnected from focuser"));
       } catch (err) {
         showToast(err.message, true);
       }
@@ -289,9 +332,9 @@
       try {
         await apiPost("/api/local/halt");
         await refreshState();
-        showToast("已发送急停指令 (HALT)");
+        showToast(tr("已发送急停指令 (HALT)", "Emergency HALT sent"));
       } catch (err) {
-        showToast(`急停失败: ${err.message}`, true);
+        showToast(`${tr("急停失败", "Halt failed")}: ${err.message}`, true);
       }
     };
     $("btnTopHalt").addEventListener("click", triggerHalt);
@@ -313,11 +356,11 @@
 
     $("btnMoveAbs").addEventListener("click", async () => {
       const target = parseInt($("inputTargetPos").value, 10);
-      if (Number.isNaN(target)) return showToast("请输入有效的目标步数", true);
+      if (Number.isNaN(target)) return showToast(tr("请输入有效的目标步数", "Invalid target position"), true);
       try {
         await apiPost("/api/local/move", { target });
         await refreshState();
-        showToast(`开始移动到目标位置 ${target}`);
+        showToast(tr(`开始移动到目标位置 ${target}`, `Moving to position ${target}`));
       } catch (err) {
         showToast(err.message, true);
       }
@@ -325,12 +368,12 @@
 
     $("btnSyncPos").addEventListener("click", async () => {
       const position = parseInt($("inputSyncPos").value, 10);
-      if (Number.isNaN(position)) return showToast("请输入有效的同步步数", true);
+      if (Number.isNaN(position)) return showToast(tr("请输入有效的同步步数", "Invalid position"), true);
       try {
         await apiPost("/api/local/sync", { position });
         $("inputTargetPos").value = String(position);
         await refreshState();
-        showToast(`当前位置已同步校准为 ${position}`);
+        showToast(tr(`当前位置已重设为 ${position}`, `Current position set to ${position}`));
       } catch (err) {
         showToast(err.message, true);
       }
@@ -355,7 +398,7 @@
           speed: parseInt($("selectSpeed").value, 10),
         });
         await refreshState();
-        showToast("电机方向、速度、保持电流与限位参数已保存并下发");
+        showToast(tr("电机方向、速度、保持电流与限位参数已保存并下发", "Motor, hold torque & MaxStep settings applied"));
       } catch (err) {
         showToast(err.message, true);
       }
@@ -369,7 +412,7 @@
           software_reverse: mode === "software",
         });
         await refreshState();
-        showToast("已实时切换电机运动方向");
+        showToast(tr("已实时切换电机运动方向", "Motor direction updated"));
       } catch (err) {
         showToast(err.message, true);
       }
@@ -381,8 +424,8 @@
         await apiPost("/api/local/settings", { bind_address: bind });
         showToast(
           bind === "127.0.0.1"
-            ? "已切换为仅本机 127.0.0.1 监听（外部网络已禁止访问）"
-            : "已切换为局域网 0.0.0.0 开放监听"
+            ? tr("已切换为仅本机 127.0.0.1 监听（外部网络已禁止访问）", "Switched to 127.0.0.1 Localhost Security Mode")
+            : tr("已切换为局域网 0.0.0.0 开放监听", "Switched to 0.0.0.0 LAN open listener")
         );
       } catch (err) {
         showToast(err.message, true);
@@ -407,7 +450,7 @@
         }
         await apiPost("/api/local/settings", body);
         await refreshState();
-        showToast("串口策略、温度补偿与自愈参数已保存");
+        showToast(tr("串口策略、温度补偿与自愈参数已保存", "Serial, TempComp & reconnect settings saved"));
       } catch (err) {
         showToast(err.message, true);
       }

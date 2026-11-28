@@ -73,3 +73,23 @@ func TestConfig_MigrateLegacyV1DisablesNewlineKick(t *testing.T) {
 		t.Fatalf("unexpected migrated config: %+v", got)
 	}
 }
+
+func TestConfig_LanguageNormalizeAndEffective(t *testing.T) {
+	cfg := Default()
+	if cfg.Language != "auto" {
+		t.Fatalf("expected default Language=auto, got %q", cfg.Language)
+	}
+	if EffectiveLanguage("en-US") != "en" || EffectiveLanguage("zh-CN") != "zh" {
+		t.Fatalf("unexpected EffectiveLanguage resolution")
+	}
+	cfg.Language = "EN-US"
+	cfg.Normalize()
+	if cfg.Language != "en" {
+		t.Fatalf("expected normalized Language=en, got %q", cfg.Language)
+	}
+	cfg.Language = "zh-CN"
+	cfg.Normalize()
+	if cfg.Language != "zh" {
+		t.Fatalf("expected normalized Language=zh, got %q", cfg.Language)
+	}
+}

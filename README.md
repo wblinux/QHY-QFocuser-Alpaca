@@ -1,50 +1,49 @@
-# QHY Q-Focuser (High-Precision) — Windows 原生桌面控制台与 ASCOM Alpaca 驱动
+# QHY Q-Focuser (High-Precision) — Native Windows Desktop Console & ASCOM Alpaca Driver
 
-零外部运行时依赖的 **Windows x64 原生桌面程序（Win32 Native GUI + 系统托盘）** 与一键安装/覆盖更新程序（`Setup.exe`），内置高可靠串口通信引擎与标准 **ASCOM Alpaca (`IFocuserV3` / `IFocuserV4`)** 服务，专为 **QHY Q-Focuser（高精度版 / 标准版，含 `FW 20230710` 等各批次固件）** 在 **N.I.N.A. 3.2 / SharpCap / PHD2** 等工控机环境打造。
+**简体中文 | [English](#english-overview)**
 
----
-
-## 一、 安装与后续更新方式（推荐 `Setup.exe`）
-
-### 1. 首次安装或从旧绿色版升级
-1. 下载 **`QHY-QFocuser-Setup-vX.Y.Z-x64.exe`** 双击运行（采用当前用户级安装，**无需管理员权限 / 无 UAC 弹窗**）。
-2. 向导会自动完成：
-   - 若检测到旧绿色版正在运行，**自动无损迁移原有 `qfocuser-alpaca.json` 配置**（保留 N.I.N.A. 设备 `UniqueID`、方向、软限位、`COM16` 与 `127.0.0.1` 安全模式）至 `%APPDATA%\QHYQFocuserAlpaca\qfocuser-alpaca.json`；
-   - 平滑关闭旧版后台进程，安装新版 `QHY-QFocuser-Desktop.exe` 与 `Uninstall.exe`（默认路径 `%LOCALAPPDATA%\Programs\QHY-QFocuser`，可自定义）；
-   - 自动创建 **桌面快捷方式**、**开始菜单快捷方式**、注册 **Windows「设置 → 应用 → 已安装的应用」卸载入口**，并自动更新开机自启路径。
-
-### 2. 后续版本更新
-- 直接下载新版 **`QHY-QFocuser-Setup-vX.Y.Z-x64.exe`** 双击点 **「一键覆盖更新」**（或命令行执行 `.\QHY-QFocuser-Setup-vX.Y.Z-x64.exe /S` 静默更新），自动识别上次安装目录、平滑停服替换并保留 `%APPDATA%` 下全部个人参数。
+零外部运行时依赖的 **Windows x64 原生桌面程序（Win32 Native GUI + 系统托盘）** 与一键安装/覆盖更新程序（`Setup.exe`），支持 **中英双语实时切换（自动识别系统语言）**、本机 `127.0.0.1` 安全模式热切换，内置高可靠串口通信引擎与标准 **ASCOM Alpaca (`IFocuserV3` / `IFocuserV4`)** 服务，专为 **QHY Q-Focuser（高精度版 / 标准版，含 `FW 20230710` 等各批次固件）** 在 **N.I.N.A. 3.2 / SharpCap / PHD2** 等天文工控机环境打造。
 
 ---
 
-## 二、 核心特性
+## 一、 安装、更新与双语切换（简体中文）
 
-1. **纯正 Windows 原生桌面软件（零依赖）**：
-   - 原生 Win32 高分屏 Per-Monitor v2 DPI 界面 + 暗色实时仪器读数面板 + 暗色串口 JSON 环形日志 + 系统托盘驻留；
-   - 点击窗口右上角 `×` 自动隐藏至右下角托盘，确保后台拍摄不中断；无需 `.NET`、无需 WebView2 / 浏览器。
-2. **`127.0.0.1` 本机安全监听模式（零中断实时热切换）**：
-   - 全新安装默认开启 **`127.0.0.1` 安全模式**；可在主界面或托盘菜单随时切换 `127.0.0.1`（仅本机回环访问，TCP `:32323` 与 UDP `:32227` 同步隔离局域网）与 `0.0.0.0`（局域网开放），切换过程不断开 `COM16` 电调连接。
-3. **根治 `FW 20230710` 3 槽位 FIFO 延迟与握手错位**：
-   - 内置流式 `{...}` JSON 成帧器与无损 `{"cmd_id":5}` FIFO 流水线推进器，严禁发送裸 `\n` 污染固件缓冲区，彻底消除官方驱动版本检查报错弹窗及 N.I.N.A. 移动超时报错。
-4. **高精度版直驱电机全功能控制**：
-   - **双重正反转模式（下拉即选即生效）**：支持 `硬件反向 (cmd_id:7)` 与 **`驱动坐标反向 (强制反向)`**（针对忽略 `cmd_id:7` 的固件批次，通过 `MaxStep - Pos` 映射并自动同步硬件计数，保持显示步数不变、100% 强制反转物理转向）；
-   - **重设当前位置为任意指定值（电机不动）**：支持输入任意步数点「重设位置」或一键「设为中点 (`MaxStep/2`)」；
-   - **软限位 `MaxStep` 即时生效**：点击「应用限位」、按回车或失焦自动生效，且在坐标反向模式下自动无感同步底层硬件计数；
-   - 支持 **12V 静止保持力矩开关（`cmd_id:12`）**、**保持/运行电流（`IHOLD`/`IRUN` `cmd_id:16`）**、**PDN 模式（`cmd_id:19`）**、外置探头未插哨兵值自动回退芯片温度与自动温补。
+1. **一键安装与无损覆盖更新（`Setup.exe`）**：
+   - 下载 **`QHY-QFocuser-Setup-vX.Y.Z-x64.exe`** 双击运行（用户级安装，无需管理员权限 / 无 UAC 弹窗）；
+   - 自动识别 Windows 系统语言显示中文或英文界面（向导左下角可随时点 **`English` / `中文`** 切换）；
+   - 升级时自动停服替换旧版程序，并无损保留 `%APPDATA%\QHYQFocuserAlpaca\qfocuser-alpaca.json` 中的全部个人参数（含 N.I.N.A. 设备 `UniqueID`、方向、软限位与 `127.0.0.1` 安全模式）；也支持 `/S` 静默更新。
+2. **中英双语零重启实时切换**：
+   - 首次启动根据操作系统语言自动选择简体中文或英文；
+   - 在 **桌面主窗口（左上区域 `English / 中文` 按钮）**、**右下角系统托盘右键菜单** 或 **内置 Web 控制台右上角** 均可一键实时切换中英文，无需重启程序、不断开串口连接，配置自动持久化保存（也支持命令行 `--lang zh` / `--lang en`）。
+3. **核心电调与安全特性**：
+   - **`127.0.0.1` 本机安全监听模式**：默认仅监听本机回环地址（TCP `:32323` 与 UDP `:32227` 同步隔离局域网），支持运行期零中断热切换；
+   - **根治 `FW 20230710` 3 槽位 FIFO 延迟与握手错位**：流式 `{...}` JSON 成帧器 + 无损 `{"cmd_id":5}` FIFO 推进，消除 N.I.N.A. 移动报错与官方驱动弹窗；
+   - **双重反向保障 + 重设当前位置 + 12V 保持力矩**：支持硬件反向与 `驱动坐标反向 (强制反向)`、不转电机直接重设当前步数（含一键「设为中点」）、软限位即时生效及 12V 天顶防溜焦保持电流调节。
 
 ---
 
-## 三、 从源码构建与自动发布
+<a id="english-overview"></a>
 
-本项目仅使用 Go 标准库（零第三方依赖），在 Linux / macOS / Windows 上均可交叉编译 Windows 安装包与便携包：
+## English Overview
+
+A zero-dependency **Native Windows x64 Desktop Console (Win32 GUI + System Tray)**, One-Click Installer/Updater (`Setup.exe`), and **ASCOM Alpaca (`IFocuserV3` / `IFocuserV4`)** driver service engineered for the **QHY Q-Focuser (High-Precision Direct-Drive & Standard editions)**.
+
+### Key Features
+
+- **Bilingual UI (`English` / `简体中文`) with Auto Locale Detection**: Automatically matches your Windows UI language on first launch, and switches instantly at runtime via the **`English` / `中文`** button in the Desktop Console, System Tray menu, Setup Wizard, Web Console, or `--lang en|zh` CLI flag—without restarting or dropping your serial connection.
+- **One-Click Setup & Seamless In-Place Updates (`Setup.exe`)**: Per-user installation (`%LOCALAPPDATA%\Programs\QHY-QFocuser`, zero UAC/Admin required) with Desktop & Start Menu shortcuts, Windows *Installed Apps* uninstaller (`Uninstall.exe`), and automatic preservation of user settings in `%APPDATA%\QHYQFocuserAlpaca\qfocuser-alpaca.json` across upgrades (supports `/S` silent mode).
+- **`127.0.0.1` Localhost Security Mode**: Defaults to loopback-only binding on both HTTP (`:32323`) and UDP Alpaca Discovery (`:32227`), with live zero-downtime toggling between `127.0.0.1` and `0.0.0.0`.
+- **Rock-Solid Serial Engine for `FW 20230710` & All Batches**: Streaming `{...}` JSON framer + non-destructive `{"cmd_id":5}` 3-slot FIFO pipeline flusher eliminates handshake errors and N.I.N.A. move timeouts (`DTR/RTS` explicitly disabled).
+- **Full High-Precision Direct-Drive Controls**: Instant-apply Hardware Reverse & **Software Coordinate Invert (`MaxStep - Pos`)**, **Set Current Position without moving the motor (`cmd_id:11` + Midpoint preset)**, instant `MaxStep` soft limit enforcement, 12V Hold Torque (`cmd_id:12/16/19`), and automatic temperature sensor fallback & TempComp.
+
+### Build from Source
+
+Pure Go standard library (`CGO_ENABLED=0`, zero external dependencies):
 
 ```bash
-# Linux / macOS 一键构建 Setup 安装程序 + Portable 便携包
+# Linux / macOS cross-build Setup.exe + Portable ZIP
 ./scripts/build-release.sh
 
-# Windows PowerShell 一键构建
+# Windows PowerShell build
 powershell -ExecutionPolicy Bypass -File .\scripts\build-release.ps1
 ```
-
-仓库已内置 GitHub Actions（`.github/workflows/release.yml`）：推送 `v*` 标签（如 `git tag v1.4.1 && git push origin v1.4.1`）即可自动运行测试、构建 `Setup.exe` 安装包并发布 GitHub Release。

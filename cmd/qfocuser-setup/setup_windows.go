@@ -93,6 +93,7 @@ const (
 	idChkKeepCfg   = 306
 	idBtnPrimary   = 310
 	idBtnCancel    = 311
+	idBtnSetupLang = 312
 )
 
 var (
@@ -125,6 +126,7 @@ var (
 	procEnableWindow                  = modUser32.NewProc("EnableWindow")
 	procBeginPaint                    = modUser32.NewProc("BeginPaint")
 	procEndPaint                      = modUser32.NewProc("EndPaint")
+	procInvalidateRect                = modUser32.NewProc("InvalidateRect")
 	procGetClientRect                 = modUser32.NewProc("GetClientRect")
 	procAdjustWindowRectEx            = modUser32.NewProc("AdjustWindowRectEx")
 	procGetSystemMetrics              = modUser32.NewProc("GetSystemMetrics")
@@ -229,6 +231,8 @@ type installOptions struct {
 	EnableAutostart       bool
 	LaunchAfterInstall    bool
 	LegacyConfigPath      string
+	Lang                  string
+	LangExplicit          bool
 }
 
 type wndClassExW struct {
@@ -297,10 +301,12 @@ var (
 )
 
 type setupUI struct {
-	flags    setupFlags
-	existing existingInstallInfo
-	hwnd     uintptr
-	scale    float64
+	flags        setupFlags
+	existing     existingInstallInfo
+	lang         string
+	langExplicit bool
+	hwnd         uintptr
+	scale        float64
 
 	iconTeal      uintptr
 	fontUI        uintptr
@@ -310,12 +316,16 @@ type setupUI struct {
 	brushBg       uintptr
 	brushHeaderBg uintptr
 
+	grpBox       uintptr
+	lblDir       uintptr
 	edInstallDir uintptr
 	chkDesktop   uintptr
 	chkStartMenu uintptr
 	chkAutostart uintptr
 	chkLaunchNow uintptr
 	chkKeepCfg   uintptr
+	lblHint      uintptr
+	btnLang      uintptr
 	btnPrimary   uintptr
 	btnCancel    uintptr
 	lblStatus    uintptr
@@ -324,12 +334,24 @@ type setupUI struct {
 	statusText string
 }
 
+func strByLang(lang, zh, en string) string {
+	if lang == "en" {
+		return en
+	}
+	return zh
+}
+
+func (u *setupUI) tr(zh, en string) string {
+	return strByLang(u.lang, zh, en)
+}
+
 func runSetupPlatform(flags setupFlags) error {
 	existing := detectExistingInstall(flags.TargetDir)
+	lang := config.EffectiveLanguage(flags.Lang)
 
 	if flags.Silent {
 		if flags.Uninstall {
-			return performUninstall(existing.InstallDir, true, nil)
+			return performUninstall(existing.InstallDir, true, lang, nil)
 		}
 		return performInstall(installOptions{
 			InstallDir:            existing.InstallDir,
@@ -338,10 +360,12 @@ func runSetupPlatform(flags setupFlags) error {
 			EnableAutostart:       existing.AutostartEnabled || !existing.Installed,
 			LaunchAfterInstall:    true,
 			LegacyConfigPath:      existing.LegacyConfigPath,
+			Lang:                  lang,
+			LangExplicit:          flags.Lang != "",
 		}, nil)
 	}
 
-	return runWizardGUI(flags, existing)
+	return runWizardGUI(flags, existing, lang)
 }
 
 func detectExistingInstall(overrideDir string) existingInstallInfo {
@@ -397,6 +421,7 @@ func detectExistingInstall(overrideDir string) existingInstallInfo {
 }
 
 func performInstall(opts installOptions, onStatus func(string)) error {
+	L := func(zh, en string) string { return strByLang(opts.Lang, zh, en) }
 	report := func(s string) {
 		if onStatus != nil {
 			onStatus(s)
@@ -405,13 +430,13 @@ func performInstall(opts installOptions, onStatus func(string)) error {
 
 	gzData, err := embeddedPayload.ReadFile("payload/app.exe.gz")
 	if err != nil || len(gzData) == 0 {
-		return errors.New("安装包内置程序载荷缺失 (payload/app.exe.gz)")
+		return errors.New(L("安装包内置程序载荷缺失 (payload/app.exe.gz)", "Installer embedded payload missing (payload/app.exe.gz)"))
 	}
 	readmeData, _ := embeddedPayload.ReadFile("payload/README.md")
 
 	installDir := strings.TrimSpace(opts.InstallDir)
 	if installDir == "" {
-		return errors.New("安装目录不能为空")
+		return errors.New(L("安装目录不能为空", "Installation directory cannot be empty"))
 	}
 
 	// 1. Migrate legacy portable config into %APPDATA%\QHYQFocuserAlpaca\qfocuser-alpaca.json if not present yet
@@ -423,7 +448,7 @@ func performInstall(opts installOptions, onStatus func(string)) error {
 		}
 		for _, cand := range candidates {
 			if cand != "" && fileExists(cand) {
-				report("正在无损迁移现有电调参数与 N.I.N.A. 设备配置...")
+				report(L("正在无损迁移现有电调参数与 N.I.N.A. 设备配置...", "Migrating existing focuser & N.I.N.A. configuration..."))
 				if raw, rerr := os.ReadFile(cand); rerr == nil && len(raw) > 2 {
 					_ = os.MkdirAll(filepath.Dir(appDataCfg), 0o755)
 					_ = os.WriteFile(appDataCfg, raw, 0o644)
@@ -432,27 +457,32 @@ func performInstall(opts installOptions, onStatus func(string)) error {
 			}
 		}
 	}
+	if opts.LangExplicit && appDataCfg != "" {
+		if st, lerr := config.LoadOrCreate(appDataCfg); lerr == nil {
+			_ = st.Update(func(c *config.Config) { c.Language = opts.Lang })
+		}
+	}
 
 	// 2. Stop any running QHY-QFocuser process so EXE & COM port unlock cleanly
-	report("正在检测并平滑停止运行中的旧版电调进程...")
+	report(L("正在检测并平滑停止运行中的旧版电调进程...", "Stopping running QHY Q-Focuser process..."))
 	if killed := stopRunningFocuserProcesses(); killed > 0 {
 		time.Sleep(450 * time.Millisecond)
 	}
 
 	// 3. Extract QHY-QFocuser-Desktop.exe, README.md, .installed-mode, and Uninstall.exe
-	report("正在解压并写入主程序文件...")
+	report(L("正在解压并写入主程序文件...", "Extracting application files..."))
 	if err := os.MkdirAll(installDir, 0o755); err != nil {
-		return fmt.Errorf("创建安装目录失败: %w", err)
+		return fmt.Errorf(L("创建安装目录失败: %w", "Failed to create install directory: %w"), err)
 	}
 
 	zr, err := gzip.NewReader(bytes.NewReader(gzData))
 	if err != nil {
-		return fmt.Errorf("解析安装包压缩流失败: %w", err)
+		return fmt.Errorf(L("解析安装包压缩流失败: %w", "Failed to read compressed payload: %w"), err)
 	}
 	exeBytes, err := io.ReadAll(zr)
 	_ = zr.Close()
 	if err != nil {
-		return fmt.Errorf("读取主程序数据失败: %w", err)
+		return fmt.Errorf(L("读取主程序数据失败: %w", "Failed to extract payload: %w"), err)
 	}
 
 	targetExe := filepath.Join(installDir, appExeFileName)
@@ -466,7 +496,7 @@ func performInstall(opts installOptions, onStatus func(string)) error {
 		time.Sleep(300 * time.Millisecond)
 	}
 	if writeErr != nil {
-		return fmt.Errorf("写入 %s 失败（请确认旧程序未锁定文件）: %w", targetExe, writeErr)
+		return fmt.Errorf(L("写入 %s 失败（请确认旧程序未锁定文件）: %w", "Failed to write %s: %w"), targetExe, writeErr)
 	}
 
 	if len(readmeData) > 0 {
@@ -482,15 +512,21 @@ func performInstall(opts installOptions, onStatus func(string)) error {
 	}
 
 	// 4. Create Windows Desktop & Start Menu .lnk shortcuts via COM IShellLinkW
-	report("正在创建桌面与开始菜单快捷方式...")
+	report(L("正在创建桌面与开始菜单快捷方式...", "Creating Desktop & Start Menu shortcuts..."))
+	mainLnkName := L(shortcutDisplayName, "QHY Q-Focuser Console.lnk")
+	uninstLnkName := L(uninstShortcutName, "Uninstall QHY Q-Focuser.lnk")
+	lnkDesc := L("QHY Q-Focuser (高精度版) ASCOM Alpaca 电调服务与控制台", "QHY Q-Focuser (High-Precision) ASCOM Alpaca & Desktop Console")
 	if opts.CreateDesktopShortcut {
 		if desktopDir := getKnownFolder(csidlDesktopDirectory); desktopDir != "" {
+			// Remove alternate-language shortcut if upgrading across languages
+			_ = os.Remove(filepath.Join(desktopDir, shortcutDisplayName))
+			_ = os.Remove(filepath.Join(desktopDir, "QHY Q-Focuser Console.lnk"))
 			_ = createShortcutLink(
-				filepath.Join(desktopDir, shortcutDisplayName),
+				filepath.Join(desktopDir, mainLnkName),
 				targetExe,
 				"",
 				installDir,
-				"QHY Q-Focuser (高精度版) ASCOM Alpaca 电调服务与控制台",
+				lnkDesc,
 				targetExe,
 			)
 		}
@@ -498,32 +534,36 @@ func performInstall(opts installOptions, onStatus func(string)) error {
 	if opts.CreateStartMenu {
 		if programsDir := getKnownFolder(csidlPrograms); programsDir != "" {
 			menuDir := filepath.Join(programsDir, startMenuFolderName)
+			_ = os.RemoveAll(menuDir)
 			_ = os.MkdirAll(menuDir, 0o755)
 			_ = createShortcutLink(
-				filepath.Join(menuDir, shortcutDisplayName),
+				filepath.Join(menuDir, mainLnkName),
 				targetExe,
 				"",
 				installDir,
-				"QHY Q-Focuser (高精度版) ASCOM Alpaca 电调服务与控制台",
+				lnkDesc,
 				targetExe,
 			)
 			_ = createShortcutLink(
-				filepath.Join(menuDir, uninstShortcutName),
+				filepath.Join(menuDir, uninstLnkName),
 				targetUninst,
 				"--uninstall",
 				installDir,
-				"卸载 QHY Q-Focuser 电调控制台",
+				L("卸载 QHY Q-Focuser 电调控制台", "Uninstall QHY Q-Focuser Console"),
 				targetExe,
 			)
 		}
 	}
 
 	// 5. Register HKCU App & Windows "Installed Apps" Uninstall metadata
-	report("正在注册 Windows 应用与一键更新信息...")
+	report(L("正在注册 Windows 应用与一键更新信息...", "Registering Windows Installed Apps metadata..."))
 	_ = writeHKCUString(regAppKeyPath, "InstallDir", installDir)
 	_ = writeHKCUString(regAppKeyPath, "Version", alpaca.DriverVersion)
 
-	_ = writeHKCUString(regUninstallKeyPath, "DisplayName", "QHY Q-Focuser (高精度版) ASCOM Alpaca 电调控制台")
+	_ = writeHKCUString(regUninstallKeyPath, "DisplayName", L(
+		"QHY Q-Focuser (高精度版) ASCOM Alpaca 电调控制台",
+		"QHY Q-Focuser (High-Precision) ASCOM Alpaca Console",
+	))
 	_ = writeHKCUString(regUninstallKeyPath, "DisplayVersion", alpaca.DriverVersion)
 	_ = writeHKCUString(regUninstallKeyPath, "Publisher", "QHY Q-Focuser Independent Astro Drivers")
 	_ = writeHKCUString(regUninstallKeyPath, "DisplayIcon", targetExe+",0")
@@ -543,31 +583,38 @@ func performInstall(opts installOptions, onStatus func(string)) error {
 
 	// 7. Launch installed application if requested
 	if opts.LaunchAfterInstall {
-		report("安装完成，正在启动 QHY Q-Focuser 桌面控制台...")
-		cmd := exec.Command(targetExe)
+		report(L("安装完成，正在启动 QHY Q-Focuser 桌面控制台...", "Done! Launching QHY Q-Focuser Desktop Console..."))
+		var cmd *exec.Cmd
+		if opts.LangExplicit {
+			cmd = exec.Command(targetExe, "--lang", opts.Lang)
+		} else {
+			cmd = exec.Command(targetExe)
+		}
 		cmd.Dir = installDir
 		_ = cmd.Start()
 	} else {
-		report("安装完成！")
+		report(L("安装完成！", "Installation completed!"))
 	}
 	return nil
 }
 
-func performUninstall(installDir string, keepUserConfig bool, onStatus func(string)) error {
+func performUninstall(installDir string, keepUserConfig bool, lang string, onStatus func(string)) error {
+	L := func(zh, en string) string { return strByLang(lang, zh, en) }
 	report := func(s string) {
 		if onStatus != nil {
 			onStatus(s)
 		}
 	}
 
-	report("正在停止运行中的 QHY Q-Focuser 服务...")
+	report(L("正在停止运行中的 QHY Q-Focuser 服务...", "Stopping running QHY Q-Focuser service..."))
 	if killed := stopRunningFocuserProcesses(); killed > 0 {
 		time.Sleep(450 * time.Millisecond)
 	}
 
-	report("正在清理快捷方式与注册表项...")
+	report(L("正在清理快捷方式与注册表项...", "Removing shortcuts & registry entries..."))
 	if desktopDir := getKnownFolder(csidlDesktopDirectory); desktopDir != "" {
 		_ = os.Remove(filepath.Join(desktopDir, shortcutDisplayName))
+		_ = os.Remove(filepath.Join(desktopDir, "QHY Q-Focuser Console.lnk"))
 	}
 	if programsDir := getKnownFolder(csidlPrograms); programsDir != "" {
 		_ = os.RemoveAll(filepath.Join(programsDir, startMenuFolderName))
@@ -584,7 +631,7 @@ func performUninstall(installDir string, keepUserConfig bool, onStatus func(stri
 	}
 
 	if installDir != "" {
-		report("正在移除程序文件...")
+		report(L("正在移除程序文件...", "Removing application files..."))
 		_ = os.Remove(filepath.Join(installDir, appExeFileName))
 		_ = os.Remove(filepath.Join(installDir, "README.md"))
 		_ = os.Remove(filepath.Join(installDir, config.InstalledModeMarkerFile))
@@ -597,13 +644,13 @@ func performUninstall(installDir string, keepUserConfig bool, onStatus func(stri
 		_ = cmd.Start()
 	}
 
-	report("卸载已完成！")
+	report(L("卸载已完成！", "Uninstallation completed!"))
 	return nil
 }
 
 // --- Native Win32 Setup / Uninstall Wizard GUI ---
 
-func runWizardGUI(flags setupFlags, existing existingInstallInfo) error {
+func runWizardGUI(flags setupFlags, existing existingInstallInfo, initLang string) error {
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
 
@@ -618,6 +665,8 @@ func runWizardGUI(flags setupFlags, existing existingInstallInfo) error {
 	ui := &setupUI{
 		flags:         flags,
 		existing:      existing,
+		lang:          initLang,
+		langExplicit:  flags.Lang != "",
 		scale:         scale,
 		iconTeal:      createSetupIcon(0xFF1FA89B),
 		fontTitle:     makeFont(sc(18), 700, "Microsoft YaHei UI"),
@@ -667,11 +716,7 @@ func runWizardGUI(flags setupFlags, existing existingInstallInfo) error {
 	posX := (int32(scrW) - winW) / 2
 	posY := (int32(scrH) - winH) / 2
 
-	titleText := fmt.Sprintf("QHY Q-Focuser (高精度版) 安装与更新程序  v%s", alpaca.DriverVersion)
-	if flags.Uninstall {
-		titleText = "卸载 QHY Q-Focuser (高精度版)"
-	}
-	winTitle, _ := syscall.UTF16PtrFromString(titleText)
+	winTitle, _ := syscall.UTF16PtrFromString(ui.windowTitleText())
 	hwnd, _, err := procCreateWindowExW.Call(
 		0,
 		uintptr(unsafe.Pointer(clsName)),
@@ -693,6 +738,7 @@ func runWizardGUI(flags setupFlags, existing existingInstallInfo) error {
 	_, _, _ = procSendMessageW.Call(hwnd, wmSetIcon, 0, ui.iconTeal)
 
 	ui.buildWizardControls()
+	ui.applyWizardLanguage()
 
 	_, _, _ = procShowWindow.Call(hwnd, swShow)
 	_, _, _ = procUpdateWindow.Call(hwnd)
@@ -711,6 +757,13 @@ func runWizardGUI(flags setupFlags, existing existingInstallInfo) error {
 		}
 	}
 	return nil
+}
+
+func (u *setupUI) windowTitleText() string {
+	if u.flags.Uninstall {
+		return u.tr("卸载 QHY Q-Focuser (高精度版)", "Uninstall QHY Q-Focuser (High-Precision)")
+	}
+	return fmt.Sprintf(u.tr("QHY Q-Focuser (高精度版) 安装与更新程序  v%s", "QHY Q-Focuser (High-Precision) Setup & Updater  v%s"), alpaca.DriverVersion)
 }
 
 func (u *setupUI) sc(px int) int32 {
@@ -737,47 +790,107 @@ func (u *setupUI) addCtrl(exStyle uint32, cls, text string, style uint32, x, y, 
 
 func (u *setupUI) buildWizardControls() {
 	if u.flags.Uninstall {
-		u.addCtrl(0, "BUTTON", "卸载选项", bsGroupBox, 18, 92, 524, 102, 0, u.fontBold)
-		u.addCtrl(0, "STATIC", "安装位置: "+u.existing.InstallDir, 0, 32, 118, 496, 20, 0, u.fontUI)
-		u.chkKeepCfg = u.addCtrl(0, "BUTTON", "保留个人电调参数配置 (%APPDATA%\\QHYQFocuserAlpaca，推荐勾选)", bsAutoCheckBox|wsTabStop, 32, 148, 496, 22, idChkKeepCfg, u.fontUI)
+		u.grpBox = u.addCtrl(0, "BUTTON", "", bsGroupBox, 18, 92, 524, 102, 0, u.fontBold)
+		u.lblDir = u.addCtrl(0, "STATIC", "", 0, 32, 118, 496, 20, 0, u.fontUI)
+		u.chkKeepCfg = u.addCtrl(0, "BUTTON", "", bsAutoCheckBox|wsTabStop, 32, 148, 496, 22, idChkKeepCfg, u.fontUI)
 		setCheck(u.chkKeepCfg, true)
 
-		u.lblStatus = u.addCtrl(0, "STATIC", "准备就绪：点击「立即卸载」将停止后台服务并移除快捷方式与程序文件。", 0, 20, 204, 520, 20, 0, u.fontUI)
-		u.btnPrimary = u.addCtrl(0, "BUTTON", "立即卸载", bsPushButton|wsTabStop, 296, 230, 128, 30, idBtnPrimary, u.fontBold)
-		u.btnCancel = u.addCtrl(0, "BUTTON", "取消", bsPushButton|wsTabStop, 434, 230, 108, 30, idBtnCancel, u.fontUI)
+		u.lblStatus = u.addCtrl(0, "STATIC", "", 0, 20, 204, 520, 20, 0, u.fontUI)
+		u.btnLang = u.addCtrl(0, "BUTTON", "", bsPushButton|wsTabStop, 20, 230, 88, 30, idBtnSetupLang, u.fontUI)
+		u.btnPrimary = u.addCtrl(0, "BUTTON", "", bsPushButton|wsTabStop, 296, 230, 128, 30, idBtnPrimary, u.fontBold)
+		u.btnCancel = u.addCtrl(0, "BUTTON", "", bsPushButton|wsTabStop, 434, 230, 108, 30, idBtnCancel, u.fontUI)
 		return
 	}
 
-	u.addCtrl(0, "BUTTON", "安装路径与快捷方式选项（无需管理员权限，自动保留已有电调配置）", bsGroupBox, 18, 92, 524, 214, 0, u.fontBold)
+	u.grpBox = u.addCtrl(0, "BUTTON", "", bsGroupBox, 18, 92, 524, 214, 0, u.fontBold)
 
-	u.addCtrl(0, "STATIC", "安装目录:", 0, 32, 124, 70, 20, 0, u.fontUI)
+	u.lblDir = u.addCtrl(0, "STATIC", "", 0, 32, 124, 70, 20, 0, u.fontUI)
 	u.edInstallDir = u.addCtrl(wsExClientEdge, "EDIT", u.existing.InstallDir, esAutoHScroll|wsTabStop, 104, 120, 422, 26, idEdInstallDir, u.fontMono)
 
-	u.chkDesktop = u.addCtrl(0, "BUTTON", "创建桌面快捷方式 (QHY Q-Focuser 电调控制台)", bsAutoCheckBox|wsTabStop, 32, 160, 480, 22, idChkDesktop, u.fontUI)
-	u.chkStartMenu = u.addCtrl(0, "BUTTON", "创建开始菜单程序组与卸载入口 (支持 Windows 已安装应用管理)", bsAutoCheckBox|wsTabStop, 32, 188, 490, 22, idChkStartMenu, u.fontUI)
-	u.chkAutostart = u.addCtrl(0, "BUTTON", "随 Windows 当前用户登录自动后台启动 (驻留右下角托盘)", bsAutoCheckBox|wsTabStop, 32, 216, 480, 22, idChkAutostart, u.fontUI)
-	u.chkLaunchNow = u.addCtrl(0, "BUTTON", "安装 / 覆盖更新完成后立即打开 QHY Q-Focuser 控制台", bsAutoCheckBox|wsTabStop, 32, 244, 480, 22, idChkLaunchNow, u.fontBold)
+	u.chkDesktop = u.addCtrl(0, "BUTTON", "", bsAutoCheckBox|wsTabStop, 32, 160, 490, 22, idChkDesktop, u.fontUI)
+	u.chkStartMenu = u.addCtrl(0, "BUTTON", "", bsAutoCheckBox|wsTabStop, 32, 188, 490, 22, idChkStartMenu, u.fontUI)
+	u.chkAutostart = u.addCtrl(0, "BUTTON", "", bsAutoCheckBox|wsTabStop, 32, 216, 490, 22, idChkAutostart, u.fontUI)
+	u.chkLaunchNow = u.addCtrl(0, "BUTTON", "", bsAutoCheckBox|wsTabStop, 32, 244, 490, 22, idChkLaunchNow, u.fontBold)
 
 	setCheck(u.chkDesktop, true)
 	setCheck(u.chkStartMenu, true)
 	setCheck(u.chkAutostart, u.existing.AutostartEnabled || !u.existing.Installed)
 	setCheck(u.chkLaunchNow, true)
 
-	note := "就绪：全新安装默认开启 127.0.0.1 本机安全模式；升级将自动迁移并保留原有配置。"
-	primaryLabel := fmt.Sprintf("立即安装 v%s", alpaca.DriverVersion)
-	if u.existing.Installed || u.existing.LegacyConfigPath != "" {
-		primaryLabel = fmt.Sprintf("一键覆盖更新 v%s", alpaca.DriverVersion)
-		if u.existing.InstalledVersion != "" {
-			note = fmt.Sprintf("检测到已安装 v%s：点击「%s」将自动停止旧进程并无损升级。", u.existing.InstalledVersion, primaryLabel)
-		} else {
-			note = "检测到已有电调配置：升级时将自动迁移原有步数、方向、软限位与 N.I.N.A. 设备配置。"
-		}
-	}
-	u.addCtrl(0, "STATIC", "后续有新版本时，直接双击新版 Setup 安装包即可一键无损覆盖更新。", 0, 32, 274, 494, 20, 0, u.fontUI)
+	u.lblHint = u.addCtrl(0, "STATIC", "", 0, 32, 274, 494, 20, 0, u.fontUI)
+	u.lblStatus = u.addCtrl(0, "STATIC", "", 0, 20, 316, 520, 20, 0, u.fontUI)
+	u.btnLang = u.addCtrl(0, "BUTTON", "", bsPushButton|wsTabStop, 20, 344, 88, 32, idBtnSetupLang, u.fontUI)
+	u.btnPrimary = u.addCtrl(0, "BUTTON", "", bsPushButton|wsTabStop, 266, 344, 158, 32, idBtnPrimary, u.fontBold)
+	u.btnCancel = u.addCtrl(0, "BUTTON", "", bsPushButton|wsTabStop, 434, 344, 108, 32, idBtnCancel, u.fontUI)
+}
 
-	u.lblStatus = u.addCtrl(0, "STATIC", note, 0, 20, 316, 520, 20, 0, u.fontUI)
-	u.btnPrimary = u.addCtrl(0, "BUTTON", primaryLabel, bsPushButton|wsTabStop, 266, 344, 158, 32, idBtnPrimary, u.fontBold)
-	u.btnCancel = u.addCtrl(0, "BUTTON", "取消", bsPushButton|wsTabStop, 434, 344, 108, 32, idBtnCancel, u.fontUI)
+func (u *setupUI) applyWizardLanguage() {
+	setCtrlText(u.hwnd, u.windowTitleText())
+	setCtrlText(u.btnLang, u.tr("English", "中文"))
+	setCtrlText(u.btnCancel, u.tr("取消", "Cancel"))
+
+	if u.flags.Uninstall {
+		setCtrlText(u.grpBox, u.tr("卸载选项", "Uninstall Options"))
+		setCtrlText(u.lblDir, u.tr("安装位置: ", "Location: ")+u.existing.InstallDir)
+		setCtrlText(u.chkKeepCfg, u.tr(
+			"保留个人电调参数配置 (%APPDATA%\\QHYQFocuserAlpaca，推荐勾选)",
+			"Keep user focuser settings in %APPDATA%\\QHYQFocuserAlpaca (Recommended)",
+		))
+		setCtrlText(u.lblStatus, u.tr(
+			"准备就绪：点击「立即卸载」将停止后台服务并移除快捷方式与程序文件。",
+			"Ready: Click 'Uninstall' to stop the service and remove shortcuts & files.",
+		))
+		setCtrlText(u.btnPrimary, u.tr("立即卸载", "Uninstall"))
+	} else {
+		setCtrlText(u.grpBox, u.tr(
+			"安装路径与快捷方式选项（无需管理员权限，自动保留已有电调配置）",
+			"Install Path & Shortcuts (No Admin needed; preserves existing settings)",
+		))
+		setCtrlText(u.lblDir, u.tr("安装目录:", "Folder:"))
+		setCtrlText(u.chkDesktop, u.tr(
+			"创建桌面快捷方式 (QHY Q-Focuser 电调控制台)",
+			"Create Desktop shortcut (QHY Q-Focuser Console)",
+		))
+		setCtrlText(u.chkStartMenu, u.tr(
+			"创建开始菜单程序组与卸载入口 (支持 Windows 已安装应用管理)",
+			"Create Start Menu shortcuts & Windows Installed Apps entry",
+		))
+		setCtrlText(u.chkAutostart, u.tr(
+			"随 Windows 当前用户登录自动后台启动 (驻留右下角托盘)",
+			"Start automatically in System Tray when logging into Windows",
+		))
+		setCtrlText(u.chkLaunchNow, u.tr(
+			"安装 / 覆盖更新完成后立即打开 QHY Q-Focuser 控制台",
+			"Launch QHY Q-Focuser Console immediately after setup",
+		))
+		setCtrlText(u.lblHint, u.tr(
+			"后续有新版本时，直接双击新版 Setup 安装包即可一键无损覆盖更新。",
+			"For future updates, simply run the new Setup.exe to upgrade in place.",
+		))
+
+		primaryLabel := fmt.Sprintf(u.tr("立即安装 v%s", "Install v%s"), alpaca.DriverVersion)
+		note := u.tr(
+			"就绪：全新安装默认开启 127.0.0.1 本机安全模式；升级将自动迁移并保留原有配置。",
+			"Ready: Defaults to 127.0.0.1 security mode; existing settings are preserved.",
+		)
+		if u.existing.Installed || u.existing.LegacyConfigPath != "" {
+			primaryLabel = fmt.Sprintf(u.tr("一键覆盖更新 v%s", "Upgrade to v%s"), alpaca.DriverVersion)
+			if u.existing.InstalledVersion != "" {
+				note = fmt.Sprintf(u.tr(
+					"检测到已安装 v%s：点击「%s」将自动停止旧进程并无损升级。",
+					"Detected installed v%s: Click '%s' to stop old service & upgrade.",
+				), u.existing.InstalledVersion, primaryLabel)
+			} else {
+				note = u.tr(
+					"检测到已有电调配置：升级时将自动迁移原有步数、方向、软限位与 N.I.N.A. 设备配置。",
+					"Existing portable config detected: Settings & N.I.N.A. ID will be migrated.",
+				)
+			}
+		}
+		setCtrlText(u.lblStatus, note)
+		setCtrlText(u.btnPrimary, primaryLabel)
+	}
+	_, _, _ = procInvalidateRect.Call(u.hwnd, 0, 1)
 }
 
 func (u *setupUI) paintHeader(hwnd uintptr) {
@@ -814,15 +927,18 @@ func (u *setupUI) paintHeader(hwnd uintptr) {
 	_, _, _ = procFillRect.Call(memDC, uintptr(unsafe.Pointer(&top)), u.brushHeaderBg)
 	_, _, _ = procSetBkMode.Call(memDC, transparentBk)
 
-	headline := fmt.Sprintf("QHY Q-Focuser (高精度版) 安装与升级向导  v%s", alpaca.DriverVersion)
-	sub := "Windows x64 原生桌面控制台 · ASCOM Alpaca 电调驱动服务"
+	headline := fmt.Sprintf(u.tr("QHY Q-Focuser (高精度版) 安装与升级向导  v%s", "QHY Q-Focuser (High-Precision) Setup Wizard  v%s"), alpaca.DriverVersion)
+	sub := u.tr("Windows x64 原生桌面控制台 · ASCOM Alpaca 电调驱动服务", "Native Windows x64 Desktop Console · ASCOM Alpaca Focuser Service")
 	subColor := rgb(0x52, 0xDF, 0xD0)
 	if u.flags.Uninstall {
-		headline = "卸载 QHY Q-Focuser (高精度版)"
-		sub = "移除桌面端与后台 ASCOM Alpaca 服务"
+		headline = u.tr("卸载 QHY Q-Focuser (高精度版)", "Uninstall QHY Q-Focuser (High-Precision)")
+		sub = u.tr("移除桌面端与后台 ASCOM Alpaca 服务", "Remove Desktop Console & background ASCOM Alpaca service")
 		subColor = rgb(0xFF, 0xCC, 0x70)
 	} else if u.existing.Installed || u.existing.LegacyConfigPath != "" {
-		sub = "● 已检测到现有环境 — 支持一键自动停服、保留配置无损覆盖升级"
+		sub = u.tr(
+			"● 已检测到现有环境 — 支持一键自动停服、保留配置无损覆盖升级",
+			"● Existing installation detected — One-click seamless upgrade preserving settings",
+		)
 	}
 
 	drawWizardText(memDC, u.fontTitle, rgb(0xFF, 0xFF, 0xFF), u.sc(22), u.sc(14), u.sc(516), u.sc(28), headline)
@@ -843,14 +959,16 @@ func (u *setupUI) postStatus(s string) {
 func (u *setupUI) startAction() {
 	enableCtrl(u.btnPrimary, false)
 	enableCtrl(u.btnCancel, false)
+	enableCtrl(u.btnLang, false)
 
 	if u.flags.Uninstall {
 		keep := getCheck(u.chkKeepCfg)
 		dir := u.existing.InstallDir
+		lang := u.lang
 		go func() {
-			err := performUninstall(dir, keep, u.postStatus)
+			err := performUninstall(dir, keep, lang, u.postStatus)
 			if err != nil {
-				u.postStatus("卸载出错: " + err.Error())
+				u.postStatus(u.tr("卸载出错: ", "Uninstall error: ") + err.Error())
 				_, _, _ = procPostMessageW.Call(u.hwnd, wmAppFinished, 1, 0)
 				return
 			}
@@ -867,13 +985,15 @@ func (u *setupUI) startAction() {
 		EnableAutostart:       getCheck(u.chkAutostart),
 		LaunchAfterInstall:    getCheck(u.chkLaunchNow),
 		LegacyConfigPath:      u.existing.LegacyConfigPath,
+		Lang:                  u.lang,
+		LangExplicit:          u.langExplicit,
 	}
 	enableCtrl(u.edInstallDir, false)
 
 	go func() {
 		err := performInstall(opts, u.postStatus)
 		if err != nil {
-			u.postStatus("安装失败: " + err.Error())
+			u.postStatus(u.tr("安装失败: ", "Installation failed: ") + err.Error())
 			_, _, _ = procPostMessageW.Call(u.hwnd, wmAppFinished, 1, 0)
 			return
 		}
@@ -905,6 +1025,15 @@ func setupWndProc(hwnd uintptr, msg uint32, wParam, lParam uintptr) uintptr {
 		if u != nil {
 			id := int(wParam & 0xFFFF)
 			switch id {
+			case idBtnSetupLang:
+				if u.lang == "en" {
+					u.lang = "zh"
+				} else {
+					u.lang = "en"
+				}
+				u.langExplicit = true
+				u.applyWizardLanguage()
+				return 0
 			case idBtnPrimary, 1: // Primary button or Enter
 				u.startAction()
 				return 0
@@ -927,6 +1056,7 @@ func setupWndProc(hwnd uintptr, msg uint32, wParam, lParam uintptr) uintptr {
 		} else if u != nil {
 			enableCtrl(u.btnPrimary, true)
 			enableCtrl(u.btnCancel, true)
+			enableCtrl(u.btnLang, true)
 			if u.edInstallDir != 0 {
 				enableCtrl(u.edInstallDir, true)
 			}

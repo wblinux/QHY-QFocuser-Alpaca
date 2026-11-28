@@ -31,7 +31,7 @@ const (
 	ErrCodeDriverBase           = 0x500 // 1280
 )
 
-const DriverVersion = "1.4.0"
+const DriverVersion = "1.5.0"
 
 // AutostartController allows the Web Console to query/toggle Windows logon autostart cleanly.
 type AutostartController interface {
@@ -677,11 +677,13 @@ func (s *Server) handleLocalAPI(w http.ResponseWriter, r *http.Request) {
 		if s.discoveryFunc != nil {
 			discHits = s.discoveryFunc()
 		}
+		curCfg := s.store.Get()
 		writeLocalJSON(w, http.StatusOK, map[string]any{
 			"ok":                  true,
 			"driver_version":      DriverVersion,
 			"config_path":         s.store.Path(),
-			"config":              s.store.Get(),
+			"config":              curCfg,
+			"effective_language":  config.EffectiveLanguage(curCfg.Language),
 			"state":               s.mgr.Snapshot(),
 			"ports":               ports,
 			"discovery_hits":      discHits,
@@ -873,6 +875,7 @@ func (s *Server) handleLocalAPI(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		var req struct {
+			Language              *string  `json:"language"`
 			BindAddress           *string  `json:"bind_address"`
 			PortMode              *string  `json:"port_mode"`
 			ManualPort            *string  `json:"manual_port"`
@@ -893,6 +896,9 @@ func (s *Server) handleLocalAPI(w http.ResponseWriter, r *http.Request) {
 		}
 		prevBind := s.store.Get().BindAddress
 		err := s.store.Update(func(c *config.Config) {
+			if req.Language != nil {
+				c.Language = *req.Language
+			}
 			if req.BindAddress != nil {
 				c.BindAddress = *req.BindAddress
 			}
@@ -950,10 +956,11 @@ func (s *Server) handleLocalAPI(w http.ResponseWriter, r *http.Request) {
 		}
 		newCfg := s.store.Get()
 		writeLocalJSON(w, http.StatusOK, map[string]any{
-			"ok":                true,
-			"config":            newCfg,
-			"state":             s.mgr.Snapshot(),
-			"autostart_enabled": s.autostart.IsEnabled(),
+			"ok":                 true,
+			"config":             newCfg,
+			"effective_language": config.EffectiveLanguage(newCfg.Language),
+			"state":              s.mgr.Snapshot(),
+			"autostart_enabled":  s.autostart.IsEnabled(),
 		})
 		if req.BindAddress != nil && newCfg.BindAddress != prevBind && s.rebindHook != nil {
 			go func(target string) {
