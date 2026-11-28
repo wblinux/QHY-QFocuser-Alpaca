@@ -1,0 +1,338 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>QHY Q-Focuser (高精度版) · ASCOM Alpaca 本地控制台</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand-group">
+      <div class="reticle-mark" aria-hidden="true">
+        <svg viewBox="0 0 28 28" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.75">
+          <circle cx="14" cy="14" r="9.5"></circle>
+          <circle cx="14" cy="14" r="3"></circle>
+          <line x1="14" y1="1.5" x2="14" y2="6.5"></line>
+          <line x1="14" y1="21.5" x2="14" y2="26.5"></line>
+          <line x1="1.5" y1="14" x2="6.5" y2="14"></line>
+          <line x1="21.5" y1="14" x2="26.5" y2="14"></line>
+        </svg>
+      </div>
+      <div>
+        <h1 class="brand-title">QHY Q-Focuser <span class="model-tag">High-Precision</span></h1>
+        <p class="brand-sub" id="alpacaEndpointInfo">ASCOM Alpaca Focuser #0 · UDP Discovery 32227</p>
+      </div>
+    </div>
+
+    <div class="topbar-actions">
+      <div class="conn-pill" id="connPill" data-state="disconnected">
+        <span class="status-dot"></span>
+        <span id="connPillText">未连接</span>
+      </div>
+      <button type="button" class="btn btn-halt" id="btnTopHalt" title="立即向电调发送 cmd_id:3 急停指令 (快捷键 Esc)">
+        紧急停止 HALT
+      </button>
+    </div>
+  </header>
+
+  <div class="toast-banner" id="toastBanner" hidden></div>
+
+  <main class="workbench">
+    <!-- Left Column: Motion, Sync & High-Precision Motor -->
+    <section class="col-main">
+      <!-- Deck 1: Position, Step Jog & Sync -->
+      <article class="panel">
+        <div class="panel-head">
+          <h2>位置读数与步进控制 <span class="panel-code">IFocuserV3 / cmd_id: 5 · 6 · 11</span></h2>
+          <span class="motion-badge" id="motionBadge" data-moving="false">IDLE · 静止</span>
+        </div>
+
+        <div class="position-readout-grid">
+          <div class="big-metric">
+            <span class="metric-label">当前步数 POSITION</span>
+            <div class="metric-value mono" id="valPosition">---</div>
+            <span class="metric-foot mono" id="valMicrons">软限位 0 ~ 100000 steps</span>
+          </div>
+          <div class="target-metric">
+            <div class="kv-row">
+              <span>目标步数 Target</span>
+              <strong class="mono" id="valTarget">---</strong>
+            </div>
+            <div class="kv-row">
+              <span>单步当量 StepSize</span>
+              <strong class="mono" id="valStepSize">1.00 µm</strong>
+            </div>
+            <div class="kv-row">
+              <span>最大软限位 MaxStep</span>
+              <strong class="mono" id="valMaxStep">100000</strong>
+            </div>
+          </div>
+        </div>
+
+        <div class="travel-bar-wrap" aria-label="调焦行程比例">
+          <div class="travel-bar-fill" id="travelBarFill" style="width: 0%"></div>
+        </div>
+
+        <div class="jog-section">
+          <span class="field-label">相对步进微调 (Relative Jog)</span>
+          <div class="jog-grid">
+            <button type="button" class="btn btn-jog mono" data-jog="-1000">-1000</button>
+            <button type="button" class="btn btn-jog mono" data-jog="-200">-200</button>
+            <button type="button" class="btn btn-jog mono" data-jog="-50">-50</button>
+            <button type="button" class="btn btn-jog mono" data-jog="-10">-10</button>
+            <button type="button" class="btn btn-jog mono" data-jog="10">+10</button>
+            <button type="button" class="btn btn-jog mono" data-jog="50">+50</button>
+            <button type="button" class="btn btn-jog mono" data-jog="200">+200</button>
+            <button type="button" class="btn btn-jog mono" data-jog="1000">+1000</button>
+          </div>
+        </div>
+
+        <div class="dual-action-grid">
+          <div class="form-card">
+            <label for="inputTargetPos" class="field-label">绝对目标移动 (Absolute GoTo · cmd_id:6)</label>
+            <div class="inline-control">
+              <input id="inputTargetPos" type="number" min="0" step="10" class="input mono" value="5000" />
+              <button type="button" class="btn btn-primary" id="btnMoveAbs">移动到位</button>
+            </div>
+            <p class="helper-text">N.I.N.A. 自动对焦直接调用此绝对定位接口。</p>
+          </div>
+
+          <div class="form-card">
+            <label for="inputSyncPos" class="field-label">重设当前位置为指定步数 (电机不动 · cmd_id:11)</label>
+            <div class="inline-control">
+              <input id="inputSyncPos" type="number" min="0" step="100" class="input mono" value="5000" />
+              <button type="button" class="btn btn-secondary" id="btnSyncPos">重设位置</button>
+            </div>
+            <p class="helper-text">不转动电机，直接将电调内部当前步数改写为指定值（如 50000 中点或 0）。</p>
+          </div>
+        </div>
+      </article>
+
+      <!-- Deck 2: High-Precision Direct-Drive Motor & Hold Current -->
+      <article class="panel">
+        <div class="panel-head">
+          <h2>高精度版直驱电机与保持力矩 <span class="panel-code">Hold / PDN · cmd_id: 7 · 12 · 13 · 16 · 19</span></h2>
+          <span class="power-badge mono" id="power12VBadge" data-ok="false">12V 待检测</span>
+        </div>
+
+        <p class="panel-note">
+          高精度版采用无减速箱直驱电机（近零回差）。天顶方向挂载重型相机/滤镜轮时，建议接入 <strong>&gt;11.5V 独立供电</strong> 并开启静止保持力矩以防溜焦；需要手拧调焦轮时可临时关闭保持力矩。
+        </p>
+
+        <div class="settings-grid-3">
+          <div class="field-block">
+            <label for="selectHoldForce" class="field-label">静止保持力矩 (Hold Force · cmd_id:12)</label>
+            <select id="selectHoldForce" class="input">
+              <option value="true">开启锁紧 (防天顶重载溜焦)</option>
+              <option value="false">断电释放 (允许手拧调焦轮)</option>
+            </select>
+          </div>
+
+          <div class="field-block">
+            <label for="inputIHold" class="field-label">保持电流 IHOLD (0 ~ 16 · cmd_id:16)</label>
+            <input id="inputIHold" type="number" min="0" max="16" step="1" class="input mono" value="4" />
+          </div>
+
+          <div class="field-block">
+            <label for="inputIRun" class="field-label">运行电流 IRUN (1 ~ 30 · cmd_id:16)</label>
+            <input id="inputIRun" type="number" min="1" max="30" step="1" class="input mono" value="8" />
+          </div>
+        </div>
+
+        <div class="settings-grid-3">
+          <div class="field-block">
+            <label for="selectPdnMode" class="field-label">断电管理模式 (PDN · cmd_id:19)</label>
+            <select id="selectPdnMode" class="input">
+              <option value="1">PDN = 1 (12V 保持电流使能)</option>
+              <option value="0">PDN = 0 (空闲自动降流)</option>
+            </select>
+          </div>
+
+          <div class="field-block">
+            <label for="selectReverse" class="field-label">电机方向 (Reverse · 即选即生效)</label>
+            <select id="selectReverse" class="input">
+              <option value="normal">标准方向 (Normal)</option>
+              <option value="hardware">硬件反向 (cmd_id:7 Reverse)</option>
+              <option value="software">驱动坐标反向 (固件不响应反向时选此项)</option>
+            </select>
+          </div>
+
+          <div class="field-block">
+            <label for="selectSpeed" class="field-label">电机速度档位 (Speed · cmd_id:13)</label>
+            <select id="selectSpeed" class="input mono">
+              <option value="1">1 (最快 · 默认推荐)</option>
+              <option value="2">2</option>
+              <option value="3">3</option>
+              <option value="4">4 (中速)</option>
+              <option value="5">5</option>
+              <option value="6">6</option>
+              <option value="7">7</option>
+              <option value="8">8 (最慢 · 重载柔顺)</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="settings-grid-2">
+          <div class="field-block">
+            <label for="inputMaxStep" class="field-label">最大步数软限位 (MaxStep)</label>
+            <input id="inputMaxStep" type="number" min="1000" max="2000000" step="1000" class="input mono" value="100000" />
+          </div>
+          <div class="field-block">
+            <label for="inputStepSize" class="field-label">单步微米数 (StepSize µm)</label>
+            <input id="inputStepSize" type="number" min="0.05" max="100" step="0.05" class="input mono" value="1.0" />
+          </div>
+        </div>
+
+        <div class="panel-footer">
+          <button type="button" class="btn btn-primary" id="btnApplyMotor">保存并下发电机与限位参数</button>
+        </div>
+      </article>
+    </section>
+
+    <!-- Right Column: Serial Connection, Telemetry & Frame Ring Log -->
+    <aside class="col-side">
+      <!-- Deck 3: Serial Port & Connection -->
+      <article class="panel">
+        <div class="panel-head">
+          <h2>串口连接与端口防漂移 <span class="panel-code">VID_28E9&amp;PID_018A · 9600 8N1</span></h2>
+          <button type="button" class="btn btn-ghost btn-sm" id="btnScanPorts">刷新串口</button>
+        </div>
+
+        <div class="settings-grid-2">
+          <div class="field-block">
+            <label for="selectPortMode" class="field-label">端口选择策略</label>
+            <select id="selectPortMode" class="input">
+              <option value="auto">自动识别 QHY (28E9:018A)</option>
+              <option value="manual">手动锁定指定 COM 口</option>
+              <option value="sim">内置硬件模拟器 (SIM)</option>
+            </select>
+          </div>
+
+          <div class="field-block">
+            <label for="inputManualPort" class="field-label">目标串口 (如 COM16)</label>
+            <div class="inline-control">
+              <select id="selectDetectedPorts" class="input mono" title="已发现串口列表"></select>
+              <input id="inputManualPort" type="text" class="input mono input-com" value="COM16" />
+            </div>
+          </div>
+        </div>
+
+        <div class="toggle-list">
+          <label class="check-row">
+            <input type="checkbox" id="chkAutoReconnect" checked />
+            <span>USB 瞬断后后台自动静默重连并恢复电机参数</span>
+          </label>
+          <label class="check-row">
+            <input type="checkbox" id="chkAutoConnectStart" />
+            <span>程序启动时自动连接电调</span>
+          </label>
+          <label class="check-row" id="rowAutostart" hidden>
+            <input type="checkbox" id="chkWindowsAutostart" />
+            <span>随 Windows 当前用户登录自动驻留托盘 (无需管理员权限)</span>
+          </label>
+          <label class="check-row">
+            <input type="checkbox" id="chkLocalhostOnly" />
+            <span><strong>仅监听本机 127.0.0.1 (安全模式，禁止局域网与外部网络访问)</strong></span>
+          </label>
+        </div>
+
+        <div class="conn-btn-row">
+          <button type="button" class="btn btn-primary" id="btnConnect">连接电调</button>
+          <button type="button" class="btn btn-secondary" id="btnDisconnect">断开连接</button>
+        </div>
+
+        <div class="hw-meta-strip mono">
+          <div><span>端口:</span> <strong id="metaPort">-</strong></div>
+          <div><span>固件:</span> <strong id="metaFW">-</strong></div>
+          <div><span>板卡:</span> <strong id="metaBoard">-</strong></div>
+          <div><span>MCU:</span> <strong id="metaID">-</strong></div>
+        </div>
+        <p class="error-inline" id="valLastError" hidden></p>
+      </article>
+
+      <!-- Deck 4: Sensors & TempComp -->
+      <article class="panel">
+        <div class="panel-head">
+          <h2>温度/电压遥测与温补 <span class="panel-code">cmd_id: 4 · TempComp</span></h2>
+        </div>
+
+        <div class="sensor-cards">
+          <div class="sensor-box">
+            <span class="sensor-label">外置探头 (o_t)</span>
+            <strong class="sensor-val mono" id="valExtTemp">--</strong>
+          </div>
+          <div class="sensor-box">
+            <span class="sensor-label">芯片温度 (c_t)</span>
+            <strong class="sensor-val mono" id="valChipTemp">--</strong>
+          </div>
+          <div class="sensor-box">
+            <span class="sensor-label">供电电压 (c_r)</span>
+            <strong class="sensor-val mono" id="valVoltage">--</strong>
+          </div>
+        </div>
+
+        <div class="settings-grid-2">
+          <div class="field-block">
+            <label for="selectTempSource" class="field-label">ASCOM 温度源</label>
+            <select id="selectTempSource" class="input">
+              <option value="auto">自动 (优先外置，未接回退芯片)</option>
+              <option value="external">仅外置探头 (未接报未实现)</option>
+              <option value="chip">仅板载芯片温度</option>
+            </select>
+          </div>
+
+          <div class="field-block">
+            <label for="selectTempComp" class="field-label">自动温度补偿 (TempComp)</label>
+            <select id="selectTempComp" class="input">
+              <option value="false">关闭 (由 N.I.N.A. 控制触发)</option>
+              <option value="true">开启驱动侧温补</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="settings-grid-2">
+          <div class="field-block">
+            <label for="inputTempCoeff" class="field-label">温补系数 (Steps / °C)</label>
+            <input id="inputTempCoeff" type="number" step="0.5" class="input mono" value="0" />
+          </div>
+          <div class="field-block">
+            <label for="inputTempDeadband" class="field-label">触发死区 (°C)</label>
+            <input id="inputTempDeadband" type="number" min="0.1" max="10" step="0.1" class="input mono" value="0.5" />
+          </div>
+        </div>
+
+        <div class="panel-footer">
+          <button type="button" class="btn btn-secondary" id="btnSaveTempSettings">保存温度与自动重连设置</button>
+        </div>
+      </article>
+
+      <!-- Deck 5: Serial JSON Frame Diagnostics -->
+      <article class="panel">
+        <div class="panel-head">
+          <h2>串口 JSON 收发诊断与错位帧吸收</h2>
+          <div class="log-controls">
+            <label class="pause-check"><input type="checkbox" id="chkPauseLog" /> 暂停刷新</label>
+            <button type="button" class="btn btn-ghost btn-sm" id="btnClearLogs">清空</button>
+          </div>
+        </div>
+
+        <div class="diag-counters mono">
+          <div><span>TX 发送</span><strong id="cntTx">0</strong></div>
+          <div><span>RX 接收</span><strong id="cntRx">0</strong></div>
+          <div class="highlight-stat" title="串口残留或乱序上报的 idx 帧被驱动自动吸收并更新状态，不触发握手报错">
+            <span>错位帧吸收</span><strong id="cntAbsorbed">0</strong>
+          </div>
+          <div><span>重发 / 重连</span><strong id="cntRetries">0 / 0</strong></div>
+        </div>
+
+        <div class="frame-log mono" id="frameLogBox" role="log" aria-live="polite">
+          <div class="log-empty">等待串口通信帧...</div>
+        </div>
+      </article>
+    </aside>
+  </main>
+
+  <script src="/app.js"></script>
+</body>
+</html>

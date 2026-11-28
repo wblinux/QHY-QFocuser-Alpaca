@@ -1,0 +1,8 @@
+/dist/
+*.exe
+*.zip
+qfocuser-alpaca.json
+qfocuser-alpaca.json.tmp
+.installed-mode
+cmd/qfocuser-setup/payload/app.exe.gz
+cmd/qfocuser-setup/payload/README.md
