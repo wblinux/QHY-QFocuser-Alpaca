@@ -4,7 +4,7 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT_DIR"
 
-GO_BIN="${GO_BIN:-$(command -v go || echo /home/ubuntu/.local/go/bin/go)}"
+GO_BIN="${GO_BIN:-$(command -v go || echo "$HOME/.local/go/bin/go")}"
 VERSION="${1:-$(grep -oE 'DriverVersion = "[^"]+"' internal/alpaca/server.go | cut -d'"' -f2)}"
 TAG="v${VERSION#v}"
 

@@ -1,6 +1,6 @@
 # QHY Q-Focuser (High-Precision) — Native Windows Desktop Console & ASCOM Alpaca Driver
 
-**简体中文 | [English](#english-overview)**
+**简体中文 | [English](#english-overview) | [下载最新版 Releases](https://github.com/wblinux/QHY-QFocuser-Alpaca/releases/latest) | MIT License**
 
 零外部运行时依赖的 **Windows x64 原生桌面程序（Win32 Native GUI + 系统托盘）** 与一键安装/覆盖更新程序（`Setup.exe`），支持 **中英双语实时切换（自动识别系统语言）**、本机 `127.0.0.1` 安全模式热切换，内置高可靠串口通信引擎与标准 **ASCOM Alpaca (`IFocuserV3` / `IFocuserV4`)** 服务，专为 **QHY Q-Focuser（高精度版 / 标准版，含 `FW 20230710` 等各批次固件）** 在 **N.I.N.A. 3.2 / SharpCap / PHD2** 等天文工控机环境打造。
 
@@ -47,3 +47,7 @@ Pure Go standard library (`CGO_ENABLED=0`, zero external dependencies):
 # Windows PowerShell build
 powershell -ExecutionPolicy Bypass -File .\scripts\build-release.ps1
 ```
+
+## License
+
+Released under the [MIT License](./LICENSE).
