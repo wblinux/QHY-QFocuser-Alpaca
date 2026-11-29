@@ -19,7 +19,7 @@ import (
 	"qfocuser-alpaca/internal/serialport"
 )
 
-const mainWindowClassName = "QHYQFocuserAlpacaMainWnd_v1_5_0"
+const mainWindowClassName = "QHYQFocuserAlpacaMainWnd_v1_5_1"
 
 var (
 	modUser32   = syscall.NewLazyDLL("user32.dll")
@@ -207,7 +207,7 @@ const (
 	idBtnConnect       = 208
 	idBtnDisconnect    = 209
 	idLblConnStatus    = 210
-	idChkLocalhostOnly = 211
+	idChkAllowLAN      = 211
 	idBtnLangToggle    = 212
 
 	idBtnJogBase = 220 // 220..227
@@ -247,7 +247,7 @@ const (
 	menuAutostart     = 1004
 	menuOpenFolder    = 1005
 	menuExit          = 1006
-	menuLocalhostOnly = 1007
+	menuAllowLAN      = 1007
 	menuToggleLang    = 1008
 )
 
@@ -408,7 +408,7 @@ type desktopAppInstance struct {
 	chkAutoReconnect uintptr
 	chkAutoConnect   uintptr
 	chkAutostart     uintptr
-	chkLocalhostOnly uintptr
+	chkAllowLAN      uintptr
 	btnConnect       uintptr
 	btnDisconnect    uintptr
 	lblConnStatus    uintptr
@@ -745,14 +745,14 @@ func (a *desktopAppInstance) tr(zh, en string) string {
 func formatWindowTitle(lang, bindAddr string, port int) string {
 	if lang == "en" {
 		if config.IsLoopbackBind(bindAddr) {
-			return fmt.Sprintf("QHY Q-Focuser (High-Precision) v1.5.0 — ASCOM Alpaca & Desktop Console  [Local 127.0.0.1:%d]", port)
+			return fmt.Sprintf("QHY Q-Focuser (High-Precision) v1.5.1 — ASCOM Alpaca & Desktop Console  [Default Local 127.0.0.1:%d]", port)
 		}
-		return fmt.Sprintf("QHY Q-Focuser (High-Precision) v1.5.0 — ASCOM Alpaca & Desktop Console  [LAN %s:%d]", bindAddr, port)
+		return fmt.Sprintf("QHY Q-Focuser (High-Precision) v1.5.1 — ASCOM Alpaca & Desktop Console  [LAN Open %s:%d]", bindAddr, port)
 	}
 	if config.IsLoopbackBind(bindAddr) {
-		return fmt.Sprintf("QHY Q-Focuser (高精度版) v1.5.0 — ASCOM Alpaca 电调服务与控制台  [仅本机 127.0.0.1:%d]", port)
+		return fmt.Sprintf("QHY Q-Focuser (高精度版) v1.5.1 — ASCOM Alpaca 电调服务与控制台  [默认仅本机 127.0.0.1:%d]", port)
 	}
-	return fmt.Sprintf("QHY Q-Focuser (高精度版) v1.5.0 — ASCOM Alpaca 电调服务与控制台  [局域网 %s:%d]", bindAddr, port)
+	return fmt.Sprintf("QHY Q-Focuser (高精度版) v1.5.1 — ASCOM Alpaca 电调服务与控制台  [局域网开放 %s:%d]", bindAddr, port)
 }
 
 func (a *desktopAppInstance) buildControls() {
@@ -773,7 +773,7 @@ func (a *desktopAppInstance) buildControls() {
 	a.chkAutoReconnect = a.addCtrl(0, "BUTTON", "", bsAutoCheckBox|wsTabStop, 30, 219, 214, 20, idChkAutoReconnect, a.fontUI)
 	a.chkAutoConnect = a.addCtrl(0, "BUTTON", "", bsAutoCheckBox|wsTabStop, 250, 219, 204, 20, idChkAutoConnect, a.fontUI)
 	a.chkAutostart = a.addCtrl(0, "BUTTON", "", bsAutoCheckBox|wsTabStop, 30, 242, 424, 20, idChkAutostart, a.fontUI)
-	a.chkLocalhostOnly = a.addCtrl(0, "BUTTON", "", bsAutoCheckBox|wsTabStop, 30, 265, 424, 20, idChkLocalhostOnly, a.fontUIBold)
+	a.chkAllowLAN = a.addCtrl(0, "BUTTON", "", bsAutoCheckBox|wsTabStop, 30, 265, 424, 20, idChkAllowLAN, a.fontUIBold)
 
 	a.btnConnect = a.addCtrl(0, "BUTTON", "", bsPushButton|wsTabStop, 30, 292, 206, 30, idBtnConnect, a.fontUIBold)
 	a.btnDisconnect = a.addCtrl(0, "BUTTON", "", bsPushButton|wsTabStop, 248, 292, 206, 30, idBtnDisconnect, a.fontUI)
@@ -881,7 +881,7 @@ func (a *desktopAppInstance) applyLanguageUI() {
 	setCtrlText(a.chkAutoReconnect, a.tr("USB 瞬断后台自动静默重连", "Auto-reconnect on USB drop"))
 	setCtrlText(a.chkAutoConnect, a.tr("程序启动时自动连接电调", "Auto-connect on startup"))
 	setCtrlText(a.chkAutostart, a.tr("随 Windows 当前用户登录自动启动 (驻留托盘，无需管理员权限)", "Start automatically at Windows login (System Tray, no Admin)"))
-	setCtrlText(a.chkLocalhostOnly, a.tr("仅监听本机 127.0.0.1 (安全模式，禁止局域网与外部访问)", "Listen on 127.0.0.1 only (Localhost Security Mode, block LAN)"))
+	setCtrlText(a.chkAllowLAN, a.tr("允许局域网访问 (开放 0.0.0.0；默认关闭仅监听 127.0.0.1)", "Allow LAN Access (Bind 0.0.0.0; default OFF: 127.0.0.1 only)"))
 
 	setCtrlText(a.btnConnect, a.tr("连接电调", "Connect"))
 	setCtrlText(a.btnDisconnect, a.tr("断开连接", "Disconnect"))
@@ -984,7 +984,7 @@ func (a *desktopAppInstance) populateInitialForm() {
 
 	setCheck(a.chkAutoReconnect, cfg.AutoReconnect)
 	setCheck(a.chkAutoConnect, cfg.AutoConnectOnStart)
-	setCheck(a.chkLocalhostOnly, config.IsLoopbackBind(cfg.BindAddress))
+	setCheck(a.chkAllowLAN, cfg.AllowLANAccess)
 	if a.cfg.Autostart != nil && a.cfg.Autostart.Supported() {
 		setCheck(a.chkAutostart, a.cfg.Autostart.IsEnabled())
 	}
@@ -1135,12 +1135,12 @@ func (a *desktopAppInstance) refreshUI() {
 		}
 	}
 
-	// Keep window title & localhost checkbox synchronized with active bind address & language
+	// Keep window title & LAN opt-in checkbox synchronized with active bind address & language
 	wantTitle := formatWindowTitle(curLang, curCfg.BindAddress, a.cfg.HTTPPort)
 	if wantTitle != a.lastWinTitle {
 		a.lastWinTitle = wantTitle
 		setCtrlText(a.hwnd, wantTitle)
-		setCheck(a.chkLocalhostOnly, config.IsLoopbackBind(curCfg.BindAddress))
+		setCheck(a.chkAllowLAN, curCfg.AllowLANAccess)
 	}
 
 	// Invalidate top instrument banner ONLY when visual readout values changed
@@ -1297,11 +1297,11 @@ func (a *desktopAppInstance) paintWindow(hwnd uintptr) {
 	drawText(memDC, a.fontBannerSub, rgb(0xD0, 0xDC, 0xE8), a.sc(366), a.sc(46), a.sc(262), a.sc(18), fwInfo)
 
 	bindAddr := a.cfg.Store.Get().BindAddress
-	alpacaInfo := fmt.Sprintf(a.tr("Alpaca %s:%d (局域网开放) | 发现 %d 次", "Alpaca %s:%d (LAN Open) | Disc: %d"),
+	alpacaInfo := fmt.Sprintf(a.tr("Alpaca %s:%d (局域网已手动开启) | 发现 %d 次", "Alpaca %s:%d (LAN Enabled) | Disc: %d"),
 		bindAddr, a.cfg.HTTPPort, discHits)
-	alpacaColor := rgb(0x8E, 0xA2, 0xB6)
+	alpacaColor := rgb(0xFF, 0xCC, 0x70)
 	if config.IsLoopbackBind(bindAddr) {
-		alpacaInfo = fmt.Sprintf(a.tr("Alpaca 127.0.0.1:%d (仅本机安全) | 发现 %d 次", "Alpaca 127.0.0.1:%d (Local Only) | Disc: %d"),
+		alpacaInfo = fmt.Sprintf(a.tr("Alpaca 127.0.0.1:%d (默认仅本机) | 发现 %d 次", "Alpaca 127.0.0.1:%d (Default Local) | Disc: %d"),
 			a.cfg.HTTPPort, discHits)
 		alpacaColor = rgb(0x52, 0xDF, 0xD0)
 	}
@@ -1434,13 +1434,16 @@ func (a *desktopAppInstance) triggerDisconnectAsync() {
 	}()
 }
 
-func (a *desktopAppInstance) applyBindModeAsync(loopbackOnly bool) {
-	prevBind := a.cfg.Store.Get().BindAddress
-	targetBind := "0.0.0.0"
-	if loopbackOnly {
-		targetBind = "127.0.0.1"
+func (a *desktopAppInstance) applyBindModeAsync(allowLAN bool) {
+	prevCfg := a.cfg.Store.Get()
+	prevAllow := prevCfg.AllowLANAccess
+	prevBind := prevCfg.BindAddress
+	targetBind := "127.0.0.1"
+	if allowLAN {
+		targetBind = "0.0.0.0"
 	}
 	_ = a.cfg.Store.Update(func(c *config.Config) {
+		c.AllowLANAccess = allowLAN
 		c.BindAddress = targetBind
 	})
 	setCtrlText(a.lblConnStatus, fmt.Sprintf(a.tr("正在热切换网络监听地址为 %s:%d...", "Switching network listener to %s:%d..."),
@@ -1450,19 +1453,24 @@ func (a *desktopAppInstance) applyBindModeAsync(loopbackOnly bool) {
 		if a.cfg.OnRebind != nil {
 			if err := a.cfg.OnRebind(targetBind); err != nil {
 				_ = a.cfg.Store.Update(func(c *config.Config) {
+					c.AllowLANAccess = prevAllow
 					c.BindAddress = prevBind
 				})
+				a.lastWinTitle = ""
 				a.postToast(a.tr("切换监听地址失败: ", "Failed to rebind address: ") + err.Error())
 				return
 			}
 		}
-		if loopbackOnly {
+		if allowLAN {
 			a.postToast(fmt.Sprintf(a.tr(
-				"已切换为仅本机 127.0.0.1:%d（外部网络已隔离；若 N.I.N.A. 原连局域网 IP 请刷新电调列表）",
-				"Switched to Localhost 127.0.0.1:%d only (LAN blocked; refresh Focuser list in N.I.N.A. if needed)",
+				"已手动开启局域网访问：正在开放监听 0.0.0.0:%d（外部主机可通过局域网连接）",
+				"LAN access manually enabled: listening on 0.0.0.0:%d",
 			), a.cfg.HTTPPort))
 		} else {
-			a.postToast(fmt.Sprintf(a.tr("已切换为局域网开放监听 0.0.0.0:%d", "Switched to LAN open listener 0.0.0.0:%d"), a.cfg.HTTPPort))
+			a.postToast(fmt.Sprintf(a.tr(
+				"已恢复默认安全模式：仅监听本机 127.0.0.1:%d（局域网访问已关闭）",
+				"Restored default mode: listening on 127.0.0.1:%d only (LAN access closed)",
+			), a.cfg.HTTPPort))
 		}
 	}()
 }
@@ -1783,8 +1791,8 @@ func (a *desktopAppInstance) handleControlCommand(id int, notifyCode int) {
 			}
 		}
 
-	case id == idChkLocalhostOnly:
-		want := getCheck(a.chkLocalhostOnly)
+	case id == idChkAllowLAN:
+		want := getCheck(a.chkAllowLAN)
 		a.applyBindModeAsync(want)
 
 	case id == idBtnConnect:
@@ -1898,9 +1906,9 @@ func (a *desktopAppInstance) handleControlCommand(id int, notifyCode int) {
 			setCheck(a.chkAutostart, a.cfg.Autostart.IsEnabled())
 		}
 
-	case id == menuLocalhostOnly:
-		next := !config.IsLoopbackBind(a.cfg.Store.Get().BindAddress)
-		setCheck(a.chkLocalhostOnly, next)
+	case id == menuAllowLAN:
+		next := !a.cfg.Store.Get().AllowLANAccess
+		setCheck(a.chkAllowLAN, next)
 		a.applyBindModeAsync(next)
 
 	case id == menuOpenFolder:
@@ -1934,11 +1942,11 @@ func (a *desktopAppInstance) showTrayContextMenu() {
 		appendMenuItem(hMenu, mfString, menuHalt, a.tr("紧急停止电机 (Halt)", "Emergency Halt Motor"))
 	}
 	appendMenuItem(hMenu, mfSeparator, 0, "")
-	localFlags := uint32(mfString)
-	if config.IsLoopbackBind(a.cfg.Store.Get().BindAddress) {
-		localFlags |= mfChecked
+	lanFlags := uint32(mfString)
+	if a.cfg.Store.Get().AllowLANAccess {
+		lanFlags |= mfChecked
 	}
-	appendMenuItem(hMenu, localFlags, menuLocalhostOnly, a.tr("仅监听本机 127.0.0.1 (安全模式)", "Listen on 127.0.0.1 Only (Security Mode)"))
+	appendMenuItem(hMenu, lanFlags, menuAllowLAN, a.tr("允许局域网访问 (开放 0.0.0.0；默认仅 127.0.0.1)", "Allow LAN Access (Bind 0.0.0.0; default 127.0.0.1)"))
 	if a.cfg.Autostart != nil && a.cfg.Autostart.Supported() {
 		flags := uint32(mfString)
 		if a.cfg.Autostart.IsEnabled() {

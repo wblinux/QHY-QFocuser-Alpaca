@@ -870,8 +870,8 @@ func (u *setupUI) applyWizardLanguage() {
 
 		primaryLabel := fmt.Sprintf(u.tr("立即安装 v%s", "Install v%s"), alpaca.DriverVersion)
 		note := u.tr(
-			"就绪：全新安装默认开启 127.0.0.1 本机安全模式；升级将自动迁移并保留原有配置。",
-			"Ready: Defaults to 127.0.0.1 security mode; existing settings are preserved.",
+			"就绪：默认仅监听本机 127.0.0.1（局域网访问需在控制台手动勾选开启）；升级自动保留配置。",
+			"Ready: Listens on 127.0.0.1 by default (LAN access requires manual opt-in); settings preserved.",
 		)
 		if u.existing.Installed || u.existing.LegacyConfigPath != "" {
 			primaryLabel = fmt.Sprintf(u.tr("一键覆盖更新 v%s", "Upgrade to v%s"), alpaca.DriverVersion)

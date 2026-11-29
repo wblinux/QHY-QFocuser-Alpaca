@@ -93,3 +93,40 @@ func TestConfig_LanguageNormalizeAndEffective(t *testing.T) {
 		t.Fatalf("expected normalized Language=zh, got %q", cfg.Language)
 	}
 }
+
+func TestConfig_DefaultLoopbackAndSchemaV3Migration(t *testing.T) {
+	// 1. Fresh Default() must be 127.0.0.1 with AllowLANAccess=false
+	def := Default()
+	if def.AllowLANAccess || def.BindAddress != "127.0.0.1" {
+		t.Fatalf("expected Default() to enforce 127.0.0.1 (AllowLANAccess=false), got %+v", def)
+	}
+
+	// 2. Existing schema v2 file with bind_address=0.0.0.0 must migrate to 127.0.0.1 default mode
+	dir := t.TempDir()
+	cfgPath := filepath.Join(dir, "qfocuser-alpaca.json")
+	v2Raw := `{"schema_version":2,"http_port":32323,"bind_address":"0.0.0.0"}`
+	if err := osWriteFileForTest(cfgPath, []byte(v2Raw)); err != nil {
+		t.Fatalf("write v2 cfg: %v", err)
+	}
+	store, err := LoadOrCreate(cfgPath)
+	if err != nil {
+		t.Fatalf("LoadOrCreate v2->v3: %v", err)
+	}
+	got := store.Get()
+	if got.SchemaVersion != 3 || got.AllowLANAccess || got.BindAddress != "127.0.0.1" {
+		t.Fatalf("expected schema v2 0.0.0.0 config to migrate to 127.0.0.1 default mode, got %+v", got)
+	}
+
+	// 3. Explicit manual opt-in to LAN access persists across reload
+	if err := store.Update(func(c *Config) { c.AllowLANAccess = true }); err != nil {
+		t.Fatalf("enable LAN: %v", err)
+	}
+	reloaded, err := LoadOrCreate(cfgPath)
+	if err != nil {
+		t.Fatalf("reload v3: %v", err)
+	}
+	gotLAN := reloaded.Get()
+	if !gotLAN.AllowLANAccess || gotLAN.BindAddress != "0.0.0.0" {
+		t.Fatalf("expected explicit AllowLANAccess=true -> 0.0.0.0 to persist, got %+v", gotLAN)
+	}
+}

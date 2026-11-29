@@ -31,7 +31,7 @@ const (
 	ErrCodeDriverBase           = 0x500 // 1280
 )
 
-const DriverVersion = "1.5.0"
+const DriverVersion = "1.5.1"
 
 // AutostartController allows the Web Console to query/toggle Windows logon autostart cleanly.
 type AutostartController interface {
@@ -876,6 +876,7 @@ func (s *Server) handleLocalAPI(w http.ResponseWriter, r *http.Request) {
 		}
 		var req struct {
 			Language              *string  `json:"language"`
+			AllowLANAccess        *bool    `json:"allow_lan_access"`
 			BindAddress           *string  `json:"bind_address"`
 			PortMode              *string  `json:"port_mode"`
 			ManualPort            *string  `json:"manual_port"`
@@ -899,8 +900,16 @@ func (s *Server) handleLocalAPI(w http.ResponseWriter, r *http.Request) {
 			if req.Language != nil {
 				c.Language = *req.Language
 			}
-			if req.BindAddress != nil {
+			if req.AllowLANAccess != nil {
+				c.AllowLANAccess = *req.AllowLANAccess
+				if *req.AllowLANAccess {
+					c.BindAddress = "0.0.0.0"
+				} else {
+					c.BindAddress = "127.0.0.1"
+				}
+			} else if req.BindAddress != nil {
 				c.BindAddress = *req.BindAddress
+				c.AllowLANAccess = !config.IsLoopbackBind(*req.BindAddress)
 			}
 			if req.PortMode != nil {
 				c.PortMode = *req.PortMode
@@ -962,7 +971,7 @@ func (s *Server) handleLocalAPI(w http.ResponseWriter, r *http.Request) {
 			"state":              s.mgr.Snapshot(),
 			"autostart_enabled":  s.autostart.IsEnabled(),
 		})
-		if req.BindAddress != nil && newCfg.BindAddress != prevBind && s.rebindHook != nil {
+		if (req.AllowLANAccess != nil || req.BindAddress != nil) && newCfg.BindAddress != prevBind && s.rebindHook != nil {
 			go func(target string) {
 				time.Sleep(40 * time.Millisecond)
 				_ = s.rebindHook(target)

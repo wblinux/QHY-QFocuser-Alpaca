@@ -24,8 +24,9 @@ func main() {
 
 	var (
 		flagPort            = flag.Int("port", -1, "HTTP listen port for ASCOM Alpaca service (default 32323)")
-		flagBind            = flag.String("bind", "", "HTTP/UDP bind address (127.0.0.1 for localhost-only or 0.0.0.0 for LAN)")
-		flagLocalhost       = flag.Bool("localhost", false, "Bind strictly to 127.0.0.1 (localhost-only security mode)")
+		flagBind            = flag.String("bind", "", "HTTP/UDP bind address (default 127.0.0.1; set 0.0.0.0 for LAN)")
+		flagLAN             = flag.Bool("lan", false, "Allow LAN access by binding to 0.0.0.0 (default is 127.0.0.1 only)")
+		flagLocalhost       = flag.Bool("localhost", false, "Bind strictly to 127.0.0.1 (default mode)")
 		flagLang            = flag.String("lang", "", "UI language: zh, en, or auto")
 		flagDiscoveryPort   = flag.Int("discovery-port", -1, "ASCOM Alpaca UDP discovery port (default 32227)")
 		flagNoDiscovery     = flag.Bool("no-discovery", false, "Disable UDP 32227 discovery responder")
@@ -58,8 +59,14 @@ func main() {
 		}
 		if *flagBind != "" {
 			c.BindAddress = *flagBind
+			c.AllowLANAccess = !config.IsLoopbackBind(*flagBind)
+		}
+		if *flagLAN {
+			c.AllowLANAccess = true
+			c.BindAddress = "0.0.0.0"
 		}
 		if *flagLocalhost {
+			c.AllowLANAccess = false
 			c.BindAddress = "127.0.0.1"
 		}
 		if *flagLang != "" {

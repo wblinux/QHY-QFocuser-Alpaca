@@ -13,7 +13,7 @@ import (
 )
 
 const (
-	CurrentSchemaVersion    = 2
+	CurrentSchemaVersion    = 3
 	InstalledModeMarkerFile = ".installed-mode"
 	AppDataSubdir           = "QHYQFocuserAlpaca"
 )
@@ -23,6 +23,7 @@ type Config struct {
 	SchemaVersion    int    `json:"schema_version"`
 	Language         string `json:"language"` // "auto" | "zh" | "en"
 	HTTPPort         int    `json:"http_port"`
+	AllowLANAccess   bool   `json:"allow_lan_access"` // default false: listen on 127.0.0.1 only unless manually enabled
 	BindAddress      string `json:"bind_address"`
 	DiscoveryEnabled bool   `json:"discovery_enabled"`
 	DiscoveryPort    int    `json:"discovery_port"`
@@ -72,6 +73,7 @@ func Default() Config {
 		SchemaVersion:           CurrentSchemaVersion,
 		Language:                "auto",
 		HTTPPort:                32323,
+		AllowLANAccess:          false,
 		BindAddress:             "127.0.0.1",
 		DiscoveryEnabled:        true,
 		DiscoveryPort:           32227,
@@ -189,7 +191,7 @@ func (c *Config) Normalize() {
 		c.SubTimeoutKickMs = 20
 	}
 	// Migrate legacy v1 config files where 150ms newline-kick caused FW 20230710 rx_buf collisions
-	if c.SchemaVersion < CurrentSchemaVersion {
+	if c.SchemaVersion < 2 {
 		c.NewlineKickOnSubTimeout = false
 		if c.CommandTimeoutMs == 1200 {
 			c.CommandTimeoutMs = 1600
@@ -200,7 +202,19 @@ func (c *Config) Normalize() {
 		if c.InterCommandGapMs == 0 {
 			c.InterCommandGapMs = 65
 		}
-		c.SchemaVersion = CurrentSchemaVersion
+	}
+	// Migrate pre-v1.5.1 (schema < 3) configs so 127.0.0.1 is strictly the default mode;
+	// LAN access (0.0.0.0) must be explicitly opted into by the user.
+	if c.SchemaVersion < 3 {
+		c.AllowLANAccess = false
+		c.BindAddress = "127.0.0.1"
+	}
+	c.SchemaVersion = CurrentSchemaVersion
+
+	if !c.AllowLANAccess {
+		c.BindAddress = "127.0.0.1"
+	} else if c.BindAddress == "" || IsLoopbackBind(c.BindAddress) {
+		c.BindAddress = "0.0.0.0"
 	}
 	if c.MaxRetries < 0 {
 		c.MaxRetries = 0

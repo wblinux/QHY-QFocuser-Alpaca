@@ -16,7 +16,7 @@
    - 首次启动根据操作系统语言自动选择简体中文或英文；
    - 在 **桌面主窗口（左上区域 `English / 中文` 按钮）**、**右下角系统托盘右键菜单** 或 **内置 Web 控制台右上角** 均可一键实时切换中英文，无需重启程序、不断开串口连接，配置自动持久化保存（也支持命令行 `--lang zh` / `--lang en`）。
 3. **核心电调与安全特性**：
-   - **`127.0.0.1` 本机安全监听模式**：默认仅监听本机回环地址（TCP `:32323` 与 UDP `:32227` 同步隔离局域网），支持运行期零中断热切换；
+   - **默认仅监听 `127.0.0.1`（局域网访问需人为手动开启）**：默认严格仅绑定本机回环地址 `127.0.0.1`（TCP `:32323` 与 UDP `:32227` 同步隔离局域网）；仅当用户在主窗口/托盘菜单主动勾选「**允许局域网访问**」（或传命令行 `--lan`）时才开放 `0.0.0.0`，支持运行期零中断热切换；
    - **根治 `FW 20230710` 3 槽位 FIFO 延迟与握手错位**：流式 `{...}` JSON 成帧器 + 无损 `{"cmd_id":5}` FIFO 推进，消除 N.I.N.A. 移动报错与官方驱动弹窗；
    - **双重反向保障 + 重设当前位置 + 12V 保持力矩**：支持硬件反向与 `驱动坐标反向 (强制反向)`、不转电机直接重设当前步数（含一键「设为中点」）、软限位即时生效及 12V 天顶防溜焦保持电流调节。
 
@@ -32,7 +32,7 @@ A zero-dependency **Native Windows x64 Desktop Console (Win32 GUI + System Tray)
 
 - **Bilingual UI (`English` / `简体中文`) with Auto Locale Detection**: Automatically matches your Windows UI language on first launch, and switches instantly at runtime via the **`English` / `中文`** button in the Desktop Console, System Tray menu, Setup Wizard, Web Console, or `--lang en|zh` CLI flag—without restarting or dropping your serial connection.
 - **One-Click Setup & Seamless In-Place Updates (`Setup.exe`)**: Per-user installation (`%LOCALAPPDATA%\Programs\QHY-QFocuser`, zero UAC/Admin required) with Desktop & Start Menu shortcuts, Windows *Installed Apps* uninstaller (`Uninstall.exe`), and automatic preservation of user settings in `%APPDATA%\QHYQFocuserAlpaca\qfocuser-alpaca.json` across upgrades (supports `/S` silent mode).
-- **`127.0.0.1` Localhost Security Mode**: Defaults to loopback-only binding on both HTTP (`:32323`) and UDP Alpaca Discovery (`:32227`), with live zero-downtime toggling between `127.0.0.1` and `0.0.0.0`.
+- **`127.0.0.1` Localhost-Only Default (Manual Opt-In LAN Access)**: Listens strictly on `127.0.0.1` (`:32323` HTTP + `:32227` UDP Alpaca Discovery) by default; LAN `0.0.0.0` listening is disabled unless manually opted in via the **"Allow LAN Access"** checkbox or `--lan` CLI flag (zero-downtime live toggling).
 - **Rock-Solid Serial Engine for `FW 20230710` & All Batches**: Streaming `{...}` JSON framer + non-destructive `{"cmd_id":5}` 3-slot FIFO pipeline flusher eliminates handshake errors and N.I.N.A. move timeouts (`DTR/RTS` explicitly disabled).
 - **Full High-Precision Direct-Drive Controls**: Instant-apply Hardware Reverse & **Software Coordinate Invert (`MaxStep - Pos`)**, **Set Current Position without moving the motor (`cmd_id:11` + Midpoint preset)**, instant `MaxStep` soft limit enforcement, 12V Hold Torque (`cmd_id:12/16/19`), and automatic temperature sensor fallback & TempComp.
 

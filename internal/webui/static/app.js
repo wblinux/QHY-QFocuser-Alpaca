@@ -211,8 +211,8 @@
         $("chkWindowsAutostart").checked = !!autostart_enabled;
       }
     }
-    if (cfg && document.activeElement !== $("chkLocalhostOnly")) {
-      $("chkLocalhostOnly").checked = cfg.bind_address === "127.0.0.1" || cfg.bind_address === "localhost";
+    if (cfg && document.activeElement !== $("chkAllowLAN")) {
+      $("chkAllowLAN").checked = !!cfg.allow_lan_access;
     }
 
     if (!$("chkPauseLog").checked) {
@@ -418,14 +418,14 @@
       }
     });
 
-    $("chkLocalhostOnly").addEventListener("change", async () => {
+    $("chkAllowLAN").addEventListener("change", async () => {
       try {
-        const bind = $("chkLocalhostOnly").checked ? "127.0.0.1" : "0.0.0.0";
-        await apiPost("/api/local/settings", { bind_address: bind });
+        const allow = $("chkAllowLAN").checked;
+        await apiPost("/api/local/settings", { allow_lan_access: allow });
         showToast(
-          bind === "127.0.0.1"
-            ? tr("已切换为仅本机 127.0.0.1 监听（外部网络已禁止访问）", "Switched to 127.0.0.1 Localhost Security Mode")
-            : tr("已切换为局域网 0.0.0.0 开放监听", "Switched to 0.0.0.0 LAN open listener")
+          allow
+            ? tr("已手动开启局域网访问 (正在开放监听 0.0.0.0)", "LAN access manually enabled (listening on 0.0.0.0)")
+            : tr("已恢复默认安全模式：仅监听本机 127.0.0.1（局域网访问已关闭）", "Default mode restored: listening on 127.0.0.1 only (LAN closed)")
         );
       } catch (err) {
         showToast(err.message, true);
@@ -435,7 +435,7 @@
     $("btnSaveTempSettings").addEventListener("click", async () => {
       try {
         const body = {
-          bind_address: $("chkLocalhostOnly").checked ? "127.0.0.1" : "0.0.0.0",
+          allow_lan_access: $("chkAllowLAN").checked,
           port_mode: $("selectPortMode").value,
           manual_port: $("inputManualPort").value.trim(),
           auto_reconnect: $("chkAutoReconnect").checked,

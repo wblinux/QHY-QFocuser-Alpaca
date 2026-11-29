@@ -287,3 +287,56 @@ func alpacaPut(t *testing.T, rawURL string, form url.Values) map[string]any {
 	}
 	return m
 }
+
+func TestLocalSettings_DefaultLoopbackAndOptInLAN(t *testing.T) {
+	srv, _, _, cleanup := setupTestAlpaca(t)
+	defer cleanup()
+
+	rebindCh := make(chan string, 4)
+	srv.SetEndpointRebindHook(func(bindAddr string) error {
+		rebindCh <- bindAddr
+		return nil
+	})
+
+	ts := httptest.NewServer(srv.Handler())
+	defer ts.Close()
+
+	// 1. Default state must be AllowLANAccess=false and BindAddress="127.0.0.1"
+	st0 := alpacaGet(t, ts.URL+"/api/local/state")
+	cfg0 := st0["config"].(map[string]any)
+	if cfg0["allow_lan_access"] != false || cfg0["bind_address"] != "127.0.0.1" {
+		t.Fatalf("expected default allow_lan_access=false & bind_address=127.0.0.1, got %v", cfg0)
+	}
+
+	// 2. Explicitly opt into LAN access -> 0.0.0.0 + rebindHook
+	bodyLAN, _ := json.Marshal(map[string]any{"allow_lan_access": true})
+	resp1, err := http.Post(ts.URL+"/api/local/settings", "application/json", bytes.NewReader(bodyLAN))
+	if err != nil || resp1.StatusCode != 200 {
+		t.Fatalf("POST allow_lan_access=true failed: %v", err)
+	}
+	_ = resp1.Body.Close()
+	select {
+	case got := <-rebindCh:
+		if got != "0.0.0.0" {
+			t.Fatalf("expected rebind to 0.0.0.0, got %q", got)
+		}
+	case <-time.After(time.Second):
+		t.Fatalf("timed out waiting for rebindHook(0.0.0.0)")
+	}
+
+	// 3. Turn off LAN access -> back to 127.0.0.1 default mode
+	bodyLocal, _ := json.Marshal(map[string]any{"allow_lan_access": false})
+	resp2, err := http.Post(ts.URL+"/api/local/settings", "application/json", bytes.NewReader(bodyLocal))
+	if err != nil || resp2.StatusCode != 200 {
+		t.Fatalf("POST allow_lan_access=false failed: %v", err)
+	}
+	_ = resp2.Body.Close()
+	select {
+	case got := <-rebindCh:
+		if got != "127.0.0.1" {
+			t.Fatalf("expected rebind to 127.0.0.1, got %q", got)
+		}
+	case <-time.After(time.Second):
+		t.Fatalf("timed out waiting for rebindHook(127.0.0.1)")
+	}
+}
