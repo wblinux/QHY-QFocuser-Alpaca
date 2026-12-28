@@ -31,7 +31,7 @@ const (
 	ErrCodeDriverBase           = 0x500 // 1280
 )
 
-const DriverVersion = "1.5.1"
+const DriverVersion = "1.5.2"
 
 // AutostartController allows the Web Console to query/toggle Windows logon autostart cleanly.
 type AutostartController interface {
