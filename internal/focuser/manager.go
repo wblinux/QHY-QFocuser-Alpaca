@@ -17,6 +17,7 @@ import (
 var (
 	ErrNotConnected           = errors.New("focuser is not connected")
 	ErrInvalidValue           = errors.New("value out of range")
+	ErrBusyMoving             = errors.New("focuser is currently moving; halt before syncing position")
 	ErrTemperatureUnavailable = errors.New("temperature sensor not available")
 )
 
@@ -1029,6 +1030,9 @@ func (m *Manager) Halt(ctx context.Context) error {
 }
 
 // SyncPosition calibrates the current logical step counter without moving the motor (cmd_id: 11).
+// Refuses execution if disconnected or while the motor is moving, and aligns the temperature
+// compensation baseline to the current temperature so subsequent ticks will not pull back to
+// pre-sync step offsets.
 func (m *Manager) SyncPosition(ctx context.Context, newLogicalPos int) error {
 	cfg := m.store.Get()
 	if newLogicalPos < 0 || newLogicalPos > cfg.MaxStep {
@@ -1043,6 +1047,16 @@ func (m *Manager) SyncPosition(ctx context.Context, newLogicalPos int) error {
 	}
 
 	m.stateMu.Lock()
+	if !m.connected {
+		m.stateMu.Unlock()
+		return ErrNotConnected
+	}
+	if m.isMoving {
+		m.stateMu.Unlock()
+		return ErrBusyMoving
+	}
+	prevRaw := m.rawPosition
+	prevTarget := m.rawTargetPosition
 	m.suppressPosFrames = 4
 	m.rawPosition = rawSync
 	m.rawTargetPosition = rawSync
@@ -1058,6 +1072,11 @@ func (m *Manager) SyncPosition(ctx context.Context, newLogicalPos int) error {
 		maxRetries: 1,
 	})
 	if err != nil {
+		m.stateMu.Lock()
+		m.rawPosition = prevRaw
+		m.rawTargetPosition = prevTarget
+		m.suppressPosFrames = 0
+		m.stateMu.Unlock()
 		if isFatalPortError(err) {
 			m.handlePossibleLinkFaultLocked(err)
 		}
@@ -1071,7 +1090,14 @@ func (m *Manager) SyncPosition(ctx context.Context, newLogicalPos int) error {
 	m.rawTargetPosition = rawSync
 	m.suppressPosFrames = 0
 	m.isMoving = false
-	m.hasTempCompRef = false
+	m.lastUpdatedUTC = time.Now().UTC()
+	if curTemp, ok := m.rawActiveTempLocked(); ok {
+		m.tempCompRefC = curTemp
+		m.hasTempCompRef = true
+	} else {
+		m.hasTempCompRef = false
+	}
+	m.appendLogLocked("INFO", fmt.Sprintf("Synced position to %d (raw %d, motor stationary)", newLogicalPos, rawSync), "")
 	m.stateMu.Unlock()
 	return nil
 }

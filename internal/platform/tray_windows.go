@@ -745,14 +745,14 @@ func (a *desktopAppInstance) tr(zh, en string) string {
 func formatWindowTitle(lang, bindAddr string, port int) string {
 	if lang == "en" {
 		if config.IsLoopbackBind(bindAddr) {
-			return fmt.Sprintf("QHY Q-Focuser (High-Precision) v1.5.1 — ASCOM Alpaca & Desktop Console  [Default Local 127.0.0.1:%d]", port)
+			return fmt.Sprintf("QHY Q-Focuser (High-Precision) v1.5.2 — ASCOM Alpaca & Desktop Console  [Default Local 127.0.0.1:%d]", port)
 		}
-		return fmt.Sprintf("QHY Q-Focuser (High-Precision) v1.5.1 — ASCOM Alpaca & Desktop Console  [LAN Open %s:%d]", bindAddr, port)
+		return fmt.Sprintf("QHY Q-Focuser (High-Precision) v1.5.2 — ASCOM Alpaca & Desktop Console  [LAN Open %s:%d]", bindAddr, port)
 	}
 	if config.IsLoopbackBind(bindAddr) {
-		return fmt.Sprintf("QHY Q-Focuser (高精度版) v1.5.1 — ASCOM Alpaca 电调服务与控制台  [默认仅本机 127.0.0.1:%d]", port)
+		return fmt.Sprintf("QHY Q-Focuser (高精度版) v1.5.2 — ASCOM Alpaca 电调服务与控制台  [默认仅本机 127.0.0.1:%d]", port)
 	}
-	return fmt.Sprintf("QHY Q-Focuser (高精度版) v1.5.1 — ASCOM Alpaca 电调服务与控制台  [局域网开放 %s:%d]", bindAddr, port)
+	return fmt.Sprintf("QHY Q-Focuser (高精度版) v1.5.2 — ASCOM Alpaca 电调服务与控制台  [局域网开放 %s:%d]", bindAddr, port)
 }
 
 func (a *desktopAppInstance) buildControls() {
