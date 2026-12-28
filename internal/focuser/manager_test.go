@@ -480,3 +480,102 @@ func TestManager_SetMaxStep_UnderSoftwareReversePreservesPosition(t *testing.T) 
 		t.Fatalf("expected ErrInvalidValue for Move(25000) > MaxStep(20000), got %v", err)
 	}
 }
+
+func TestManager_SyncPosition_GuardsZeroMoveAndTempCompAnchor(t *testing.T) {
+	sim := serialport.NewSimDevice()
+	defer sim.CloseSimulator()
+	sim.Position = 20000
+	sim.Target = 20000
+	sim.StepRatePerTick = 20 // slow enough to stay moving while we assert rejection
+	sim.ExternalTempMilliC = 20400
+
+	store := newTestStore(t, func(c *config.Config) {
+		c.MaxStep = 20000
+		c.TempCompEnabled = true
+		c.TempCompStepsPerDegC = 40
+		c.TempCompThresholdDegC = 0.5
+	})
+	mgr := NewManager(store, sim)
+	mgr.SetPollIntervalsForTest(40*time.Millisecond, 200*time.Millisecond, 200*time.Millisecond)
+	defer mgr.Close()
+
+	// 1. Disconnected -> ErrNotConnected
+	if err := mgr.SyncPosition(context.Background(), 10000); !errors.Is(err, ErrNotConnected) {
+		t.Fatalf("expected ErrNotConnected before Connect, got %v", err)
+	}
+
+	if err := mgr.Connect(context.Background()); err != nil {
+		t.Fatalf("Connect: %v", err)
+	}
+
+	// 2. Out-of-range -> ErrInvalidValue
+	if err := mgr.SyncPosition(context.Background(), -1); !errors.Is(err, ErrInvalidValue) {
+		t.Fatalf("expected ErrInvalidValue for -1, got %v", err)
+	}
+	if err := mgr.SyncPosition(context.Background(), 20001); !errors.Is(err, ErrInvalidValue) {
+		t.Fatalf("expected ErrInvalidValue for 20001, got %v", err)
+	}
+
+	// 3. Seed an old TempComp baseline (15.0°C vs current 20.4°C -> huge +5.4°C drift)
+	mgr.stateMu.Lock()
+	mgr.tempCompRefC = 15.0
+	mgr.hasTempCompRef = true
+	mgr.stateMu.Unlock()
+
+	mgr.ClearLogs()
+
+	// 4. Sync from 20000 -> 10000 (midpoint): must send cmd_id:11, zero cmd_id:6, motor stationary
+	if err := mgr.SyncPosition(context.Background(), 10000); err != nil {
+		t.Fatalf("SyncPosition(10000): %v", err)
+	}
+
+	st := mgr.Snapshot()
+	if st.Position != 10000 || st.TargetPosition != 10000 || st.IsMoving {
+		t.Fatalf("unexpected state after SyncPosition(10000): pos=%d target=%d moving=%v", st.Position, st.TargetPosition, st.IsMoving)
+	}
+
+	sawCmd11 := false
+	sawCmd6 := false
+	for _, entry := range st.RecentLogs {
+		if entry.Direction != "TX" {
+			continue
+		}
+		if entry.Payload == `{"cmd_id":11,"init_val":10000}` {
+			sawCmd11 = true
+		}
+		if len(entry.Payload) >= 12 && entry.Payload[:12] == `{"cmd_id":6,` {
+			sawCmd6 = true
+		}
+	}
+	if !sawCmd11 {
+		t.Fatalf("expected TX cmd_id:11 sync frame in logs, got %+v", st.RecentLogs)
+	}
+	if sawCmd6 {
+		t.Fatalf("SyncPosition must NOT emit any cmd_id:6 Move frame, got %+v", st.RecentLogs)
+	}
+
+	// 5. TempComp anchor must now match current 20.4°C so next evaluateTempCompLocked does NOT move motor
+	mgr.ioMu.Lock()
+	mgr.evaluateTempCompLocked(context.Background(), store.Get())
+	mgr.ioMu.Unlock()
+	stAfterTc := mgr.Snapshot()
+	if stAfterTc.IsMoving || stAfterTc.Position != 10000 {
+		t.Fatalf("TempComp unexpectedly triggered move after SyncPosition: pos=%d moving=%v", stAfterTc.Position, stAfterTc.IsMoving)
+	}
+	mgr.stateMu.RLock()
+	refC := mgr.tempCompRefC
+	hasRef := mgr.hasTempCompRef
+	mgr.stateMu.RUnlock()
+	if !hasRef || math.Abs(refC-20.4) > 0.05 {
+		t.Fatalf("expected TempComp anchor aligned to ~20.4°C, got hasRef=%v refC=%.2f", hasRef, refC)
+	}
+
+	// 6. Moving -> ErrBusyMoving (refuses mutating counter mid-motion)
+	if err := mgr.Move(context.Background(), 15000); err != nil {
+		t.Fatalf("Move(15000): %v", err)
+	}
+	if err := mgr.SyncPosition(context.Background(), 5000); !errors.Is(err, ErrBusyMoving) {
+		t.Fatalf("expected ErrBusyMoving while motor is moving, got %v", err)
+	}
+	_ = mgr.Halt(context.Background())
+}

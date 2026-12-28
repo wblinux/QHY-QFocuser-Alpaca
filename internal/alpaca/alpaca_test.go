@@ -340,3 +340,107 @@ func TestLocalSettings_DefaultLoopbackAndOptInLAN(t *testing.T) {
 		t.Fatalf("timed out waiting for rebindHook(127.0.0.1)")
 	}
 }
+
+func TestAlpaca_SyncPositionAction_ContractAndGuards(t *testing.T) {
+	srv, sim, _, cleanup := setupTestAlpaca(t)
+	defer cleanup()
+	sim.StepRatePerTick = 20
+	ts := httptest.NewServer(srv.Handler())
+	defer ts.Close()
+
+	// 1. SupportedActions advertises SyncPosition & SetPosition
+	sa := alpacaGet(t, ts.URL+"/api/v1/focuser/0/supportedactions?ClientID=7&ClientTransactionID=1")
+	actionsRaw, ok := sa["Value"].([]any)
+	if !ok {
+		t.Fatalf("expected []any for supportedactions, got %v", sa)
+	}
+	hasSyncPosition := false
+	hasSetPosition := false
+	for _, a := range actionsRaw {
+		if a == "SyncPosition" {
+			hasSyncPosition = true
+		}
+		if a == "SetPosition" {
+			hasSetPosition = true
+		}
+	}
+	if !hasSyncPosition || !hasSetPosition {
+		t.Fatalf("expected SyncPosition and SetPosition in supportedactions, got %v", actionsRaw)
+	}
+
+	// 2. Action while disconnected -> ErrCodeNotConnected (0x407)
+	disconnAct := alpacaPut(t, ts.URL+"/api/v1/focuser/0/action", url.Values{
+		"Action":     {"SyncPosition"},
+		"Parameters": {"10000"},
+	})
+	if int(disconnAct["ErrorNumber"].(float64)) != ErrCodeNotConnected {
+		t.Fatalf("expected NotConnected (0x407) before connect, got %v", disconnAct)
+	}
+
+	// Connect focuser
+	connRes := alpacaPut(t, ts.URL+"/api/v1/focuser/0/connected", url.Values{"Connected": {"true"}})
+	if int(connRes["ErrorNumber"].(float64)) != 0 {
+		t.Fatalf("Connect failed: %v", connRes)
+	}
+
+	// 3. Plain integer string + JSON {"position": N} across case-insensitive aliases
+	cases := []struct {
+		action string
+		param  string
+		want   int
+	}{
+		{"SyncPosition", "10000", 10000},
+		{"setposition", `{"position": 12500}`, 12500},
+		{"SetCurrentPosition", `{"position":0}`, 0},
+		{"SYNC", "8888", 8888},
+	}
+	for _, tc := range cases {
+		res := alpacaPut(t, ts.URL+"/api/v1/focuser/0/action", url.Values{
+			"Action":     {tc.action},
+			"Parameters": {tc.param},
+		})
+		if int(res["ErrorNumber"].(float64)) != 0 {
+			t.Fatalf("Action %s(%s) failed: %v", tc.action, tc.param, res)
+		}
+		pos := int(alpacaGet(t, ts.URL+"/api/v1/focuser/0/position")["Value"].(float64))
+		moving := alpacaGet(t, ts.URL+"/api/v1/focuser/0/ismoving")["Value"].(bool)
+		if pos != tc.want || moving {
+			t.Fatalf("after %s(%s): pos=%d want=%d moving=%v", tc.action, tc.param, pos, tc.want, moving)
+		}
+	}
+
+	// 4. Out-of-range & malformed parameters -> ErrCodeInvalidValue (0x401)
+	for _, badParam := range []string{"-1", "999999", "", "abc", `{"foo":100}`} {
+		bad := alpacaPut(t, ts.URL+"/api/v1/focuser/0/action", url.Values{
+			"Action":     {"SyncPosition"},
+			"Parameters": {badParam},
+		})
+		if int(bad["ErrorNumber"].(float64)) != ErrCodeInvalidValue {
+			t.Fatalf("expected InvalidValue (0x401) for param %q, got %v", badParam, bad)
+		}
+	}
+
+	// 5. Reject while motor is moving -> Alpaca InvalidOperation (0x40B) and Local HTTP 409
+	moveRes := alpacaPut(t, ts.URL+"/api/v1/focuser/0/move", url.Values{"Position": {"20000"}})
+	if int(moveRes["ErrorNumber"].(float64)) != 0 {
+		t.Fatalf("Move(20000) failed: %v", moveRes)
+	}
+	busyAct := alpacaPut(t, ts.URL+"/api/v1/focuser/0/action", url.Values{
+		"Action":     {"SyncPosition"},
+		"Parameters": {"10000"},
+	})
+	if int(busyAct["ErrorNumber"].(float64)) != ErrCodeInvalidOperation {
+		t.Fatalf("expected InvalidOperation (0x40B) while moving, got %v", busyAct)
+	}
+	syncBody, _ := json.Marshal(map[string]any{"position": 10000})
+	localBusy, err := http.Post(ts.URL+"/api/local/sync", "application/json", bytes.NewReader(syncBody))
+	if err != nil {
+		t.Fatalf("POST /api/local/sync: %v", err)
+	}
+	_ = localBusy.Body.Close()
+	if localBusy.StatusCode != http.StatusConflict {
+		t.Fatalf("expected HTTP 409 Conflict on /api/local/sync while moving, got %d", localBusy.StatusCode)
+	}
+
+	_ = alpacaPut(t, ts.URL+"/api/v1/focuser/0/halt", url.Values{"ClientID": {"7"}})
+}

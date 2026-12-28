@@ -382,6 +382,7 @@ func (s *Server) handleDeviceAPI(w http.ResponseWriter, r *http.Request) {
 		}
 		writeValueJSON(w, clientTxID, serverTxID, []string{
 			"SyncPosition",
+			"SetPosition",
 			"SetHoldForce",
 			"SetHoldCurrent",
 			"SetReverse",
@@ -598,13 +599,15 @@ func (s *Server) handleDeviceAPI(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleCustomAction(w http.ResponseWriter, ctx context.Context, clientTxID, serverTxID uint32, actName, actParam string) {
 	switch strings.ToLower(strings.TrimSpace(actName)) {
-	case "syncposition", "sync", "setposition", "resetposition":
-		pos, err := strconv.Atoi(strings.TrimSpace(actParam))
+	case "syncposition", "sync", "setposition", "setcurrentposition", "resetposition", "focusersync":
+		pos, err := parseSyncPositionParam(actParam)
 		if err != nil {
-			writeValueJSON(w, clientTxID, serverTxID, "", ErrCodeInvalidValue, "Parameters must be integer position")
+			writeValueJSON(w, clientTxID, serverTxID, "", ErrCodeInvalidValue, err.Error())
 			return
 		}
-		if err := s.mgr.SyncPosition(ctx, pos); err != nil {
+		actionCtx, cancel := context.WithTimeout(ctx, 8*time.Second)
+		defer cancel()
+		if err := s.mgr.SyncPosition(actionCtx, pos); err != nil {
 			writeValueJSON(w, clientTxID, serverTxID, "", mapFocuserErr(err), err.Error())
 			return
 		}
@@ -652,12 +655,36 @@ func (s *Server) handleCustomAction(w http.ResponseWriter, ctx context.Context, 
 	}
 }
 
+func parseSyncPositionParam(raw string) (int, error) {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return 0, errors.New(`Parameters must be integer position or JSON {"position": N}`)
+	}
+	if strings.HasPrefix(s, "{") {
+		var obj struct {
+			Position *int `json:"position"`
+		}
+		if err := json.Unmarshal([]byte(s), &obj); err != nil || obj.Position == nil {
+			return 0, errors.New(`Parameters JSON must contain integer field "position"`)
+		}
+		return *obj.Position, nil
+	}
+	pos, err := strconv.Atoi(s)
+	if err != nil {
+		return 0, errors.New(`Parameters must be integer position or JSON {"position": N}`)
+	}
+	return pos, nil
+}
+
 func mapFocuserErr(err error) int {
 	if errors.Is(err, focuser.ErrNotConnected) {
 		return ErrCodeNotConnected
 	}
 	if errors.Is(err, focuser.ErrInvalidValue) {
 		return ErrCodeInvalidValue
+	}
+	if errors.Is(err, focuser.ErrBusyMoving) {
+		return ErrCodeInvalidOperation
 	}
 	return ErrCodeDriverBase
 }
@@ -798,6 +825,10 @@ func (s *Server) handleLocalAPI(w http.ResponseWriter, r *http.Request) {
 		ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 		defer cancel()
 		if err := s.mgr.SyncPosition(ctx, req.Position); err != nil {
+			if errors.Is(err, focuser.ErrBusyMoving) {
+				writeLocalErr(w, http.StatusConflict, err.Error())
+				return
+			}
 			writeLocalErr(w, http.StatusBadRequest, err.Error())
 			return
 		}
